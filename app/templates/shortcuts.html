@@ -24,7 +24,7 @@
     </button>
     {% endfor %}
   </div>
-  <p class="small muted" style="margin:-4px 0 0">「直接記下」用今天的日期寫入，記完可以按「復原」；「會詢問」只問你設定成每次詢問的欄位；「先確認」會列出所有欄位讓你改。一個快捷鍵可以串好幾個動作，依序執行。</p>
+  <p class="small muted" style="margin:-4px 0 0">按一下用今天的日期記下，記錯可以復原。</p>
 
   <div>
     <div class="section-title"><h3>設定</h3><span class="small muted">拖曳排序，點一下修改</span></div>
@@ -48,7 +48,7 @@
   {% else %}
   <div class="card empty">
     <div class="big">⚡</div>
-    <p>把常記的一筆存成快捷鍵，例如每月家用 8,000、房貸、信貸繳款、定期買股票，也可以把好幾個動作串在一起（像 iPhone 捷徑），之後按一下就記好。</p>
+    <p>把常記的帳存成快捷鍵，按一下就記好。</p>
     <a class="btn btn-primary" href="/shortcuts/new" hx-get="/shortcuts/new" hx-target="#sheet-content">新增第一個快捷鍵</a>
   </div>
   {% endif %}

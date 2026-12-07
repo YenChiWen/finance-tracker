@@ -200,7 +200,7 @@ ACTIONS: dict[str, Action] = {a.key: a for a in [
         "銀行互轉、提款、繳卡費"),
     Action("revalue", "更新資產價值", "收支", "📐", (
         Field("account_id", "帳戶", "valued_account", True), Field("value", "目前價值", "amount", True), NOTE),
-        _revalue, "不動產、其他資產帳戶：記一筆價值調整補上差額，不算收入或支出"),
+        _revalue, "不算收入或支出"),
     Action("stock_trade", "股票買賣／股利", "股票", "📈", (
         Field("kind", "種類", "choice", True, STOCK_KINDS), Field("account_id", "交割帳戶", "stock_account", True),
         Field("symbol", "股票代號", "text", True), Field("name", "名稱"),

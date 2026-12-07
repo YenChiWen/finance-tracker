@@ -10,7 +10,7 @@
   <div class="grid2">
     <label class="field">
       <span class="label">名稱</span>
-      <input class="input" name="name" value="{{ form.name }}" placeholder="例如 發薪日、家用、房貸" autocomplete="off">
+      <input class="input" name="name" value="{{ form.name }}" placeholder="例如 家用" autocomplete="off">
     </label>
     <label class="field">
       <span class="label">圖示</span>
@@ -64,7 +64,7 @@
   <label class="list-row" for="sc-confirm" style="padding:4px 0">
     <span class="list-main">
       <div class="list-title">執行前先確認</div>
-      <div class="list-sub">打開：每次都先顯示所有欄位，可以改日期、金額再記；關閉：只問「每次詢問」的欄位，沒有就按一下直接記下（可以復原）</div>
+      <div class="list-sub">每次先顯示欄位，可以改日期、金額</div>
     </span>
     <input type="checkbox" class="switch" id="sc-confirm" name="confirm" value="1" {% if form.confirm %}checked{% endif %}>
   </label>
