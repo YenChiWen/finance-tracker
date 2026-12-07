@@ -1,173 +1,66 @@
-# 資料模型（第一版草案）
+# 資料模型
 
-> 狀態：第一版已實作
-> 範圍：日記帳、帳戶、轉帳、信用卡、月報表（外匯、股票、房貸、信貸屬於第二版）
+資料庫是 SQLite（WAL 模式），結構由 `migrations/versions/` 管理，定義在 `app/models.py`。
+除了 `users` 以外，每張表都有 `user_id`，使用者之間的資料互相看不到。
 
-## 1. 核心概念
+## 核心原則
 
-1. **每一筆錢的移動都是一筆交易**，分成三種：
-   - **支出**：錢從某個帳戶流出，一定要有分類
-   - **收入**：錢流入某個帳戶，一定要有分類
-   - **轉帳**：錢從 A 帳戶移到 B 帳戶，不算收入也不算支出（例如繳卡費、提款、帳戶間轉帳）
-2. **信用卡也是一個帳戶**（負債帳戶）：
-   - 刷卡 = 從信用卡帳戶支出，卡片的欠款增加
-   - 繳卡費 = 從銀行帳戶**轉帳**到信用卡帳戶，欠款歸零
-   - 支出只在刷卡時記一次，繳卡費不會重複計算
-3. **餘額不另外儲存**，一律由「期初餘額 + 所有交易」計算出來，不會出現餘額和明細對不上的情況。
-4. **每個使用者各自一本帳**：所有資料都屬於某個使用者，使用者之間互相看不到。
+1. **餘額不另外儲存**：帳戶餘額＝期初餘額＋所有模組（交易、股票、外匯、貸款……）對這個帳戶的現金流，一律即時計算，不會出現餘額和明細對不上的情況。
+2. **支出、收入、轉帳**：
+   - 支出、收入一定要有分類。
+   - 轉帳是錢在自己的帳戶之間移動，例如繳卡費、提款、還貸款本金，不算收入也不算支出。
+3. **信用卡是負債帳戶**：刷卡記在信用卡帳戶，繳卡費是從銀行轉帳到信用卡，支出不會重複計算。
+4. **投資和資產轉換獨立記錄**：換匯、股票、不動產買賣都不算收入或支出，只影響資產負債表。
+5. **金額用整數**：新台幣以「元」儲存，外幣以「百分之一單位」儲存（USD 12.34 → 1234），避免浮點誤差。
 
-## 2. 資料表
+## 資料表
 
-### users（使用者）
+### 基本
 
-| 欄位 | 型別 | 說明 |
+| 資料表 | 用途 | 主要欄位 |
 |---|---|---|
-| id | int | 主鍵 |
-| username | text | 登入帳號，唯一 |
-| password_hash | text | 密碼雜湊 |
-| display_name | text | 顯示名稱 |
-| created_at | datetime | |
+| `users` | 使用者 | `username`、`password_hash`、`display_name`、`preferences`（導覽列等設定，JSON） |
+| `accounts` | 帳戶 | `name`、`type`、`institution`、`opening_balance`、`opening_date`、`is_active`、`track_balance`、`managed` |
+| `categories` | 收支分類（可兩層） | `kind`（expense／income）、`parent_id`、`name`、`icon`、`is_active` |
+| `transactions` | 收入、支出、轉帳 | `date`、`type`、`amount`、`account_id`、`to_account_id`、`category_id`、`note`、`deleted_at` |
+| `recurring_rules` | 固定收支 | `type`、`amount`、`account_id`、`to_account_id`、`category_id`、`day`、`next_date`、`end_date`、`auto` |
+| `shortcuts` | 快捷鍵 | `name`、`icon`、`auto`、`data`（步驟清單，JSON） |
 
-### accounts（帳戶）
+`accounts.type`：`cash` 現金、`bank` 銀行、`stored_value` 電子支付、`credit_card` 信用卡、`loan` 貸款、`property` 不動產、`other_asset` 其他資產。
 
-| 欄位 | 型別 | 說明 |
+帳戶的其他欄位：
+- 信用卡：`statement_day` 結帳日、`due_day` 繳款日、`default_payment_account_id` 預設繳款帳戶。
+- 外匯與股票開關：`use_fx`、`use_stock`。
+- 股票手續費：`stock_fee_discount` 折數、`stock_min_fee` 最低手續費、`stock_fixed_fee` 固定手續費。
+- `managed`：代管帳戶（幫別人操作），會照樣記錄，但不算進自己的資產與收支。
+
+`transactions.type`：`expense`、`income`、`transfer`，以及 `adjustment`（不動產、其他資產的價值調整，只影響資產負債表）。
+
+### 外匯
+
+| 資料表 | 用途 | 主要欄位 |
 |---|---|---|
-| id | int | 主鍵 |
-| user_id | int | 擁有者 |
-| name | text | 例如「台新 Richart」「玉山 Pi 卡」 |
-| type | enum | `cash` 現金、`bank` 銀行、`stored_value` 儲值（一卡通、LINE Pay 等）、`property` 不動產、`other_asset` 其他資產、`credit_card` 信用卡、`loan` 貸款 |
-| institution | text | 銀行名稱（選填） |
-| currency | text | 預設 `TWD`，為第二版的外幣預留 |
-| opening_balance | int | 期初餘額 |
-| opening_date | date | 期初日期 |
-| is_active | bool | 停用的帳戶不出現在選單，但歷史資料保留 |
-| sort_order | int | 顯示順序 |
-| note | text | |
+| `fx_trades` | 換匯、外幣利息 | `kind`（exchange／interest）、`form`（spot 即期／cash 現鈔）、`from_currency`、`from_amount`、`to_currency`、`to_amount`、`rate`、`account_id` |
+| `fx_rates` | 匯率紀錄 | `currency`、`date`、`rate` |
 
-信用卡額外欄位（只有 `credit_card` 會用到）：
+### 股票
 
-| 欄位 | 型別 | 說明 |
+| 資料表 | 用途 | 主要欄位 |
 |---|---|---|
-| statement_day | int | 結帳日（1–31） |
-| due_day | int | 繳款日（1–31） |
-| default_payment_account_id | int | 預設的繳款帳戶 |
+| `stock_trades` | 買進、賣出、股利 | `kind`（buy／sell／cash_dividend／stock_dividend）、`account_id`、`symbol`、`shares`、`price`、`fee`、`tax`、`amount` |
+| `stock_prices` | 收盤價 | `symbol`、`date`、`price` |
+| `stock_subscriptions` | 申購抽籤 | `symbol`、`shares`、`price`、`deducted`、`result`（pending／lost／won）、`refund_date`、`refund`、`trade_id`（中籤後對應的買進） |
+| `stock_deposits` | 投入本金（入金紀錄） | `account_id`、`date`（可空白）、`amount`，只用來計算報酬率，不影響餘額 |
+| `stock_pledges` | 股票質押借款 | `account_id`、`symbol`、`shares`、`principal`、`loan_account_id`、`rate`、`lender` |
+| `stock_pledge_events` | 質押後續事件 | `pledge_id`、`kind`（repay／interest／add／release）、`amount`、`shares` |
 
-### categories（分類）
+### 不動產與貸款
 
-| 欄位 | 型別 | 說明 |
+| 資料表 | 用途 | 主要欄位 |
 |---|---|---|
-| id | int | 主鍵 |
-| user_id | int | 擁有者（每人可以有自己的分類） |
-| kind | enum | `expense` 或 `income` |
-| parent_id | int | 上層分類；兩層結構，例如「飲食 > 咖啡飲料」 |
-| name | text | |
-| is_active | bool | |
-| sort_order | int | |
+| `properties` | 房屋、土地、車位 | `kind`、`date`、`price`、`costs`、`pay_account_id`、`sold_date`、`sale_price`、`sale_costs` |
+| `property_values` | 估價紀錄 | `property_id`、`date`、`value` |
+| `loans` | 房貸、信貸、個人借貸 | `kind`（mortgage／credit／personal）、`direction`（借入／借出）、`principal`、`paid_before`、`rate`、`term_months`、`grace_months`、`method`（annuity 本息平均／principal 本金平均／free 不固定）、`pay_day`、`property_id` |
+| `loan_payments` | 繳款紀錄 | `loan_id`、`date`、`principal`、`interest`、`fee`、`account_id` |
 
-### transactions（交易）
-
-| 欄位 | 型別 | 說明 |
-|---|---|---|
-| id | int | 主鍵 |
-| user_id | int | 擁有者 |
-| date | date | 交易日期 |
-| type | enum | `expense`、`income`、`transfer`、`adjustment`（價值調整） |
-| amount | int | 正整數（新台幣元），方向由 type 決定；只有 `adjustment` 可以是負數 |
-| account_id | int | 支出、轉帳：來源帳戶；收入：存入帳戶 |
-| to_account_id | int | 只有轉帳使用：目的帳戶 |
-| category_id | int | 支出、收入必填；轉帳為空 |
-| note | text | 備註 |
-| created_at / updated_at | datetime | |
-| deleted_at | datetime | 軟刪除 |
-| import_source | text | 匯入來源，例如 `2019.xls:2019.09:R5:交通`；手動輸入為空 |
-
-`import_source` 讓匯入可以重複執行：再次匯入時，先刪除同一來源的舊資料再寫入，不會重複。
-
-### 價值調整（adjustment）
-
-投資、不動產、其他資產的價值會變動。使用者在帳戶頁「更新價值」時，系統計算目前記錄的價值和新價值的差額，記一筆 `adjustment`：
-- 只有 `account_id`，沒有分類、沒有轉入帳戶
-- 金額可正可負
-- 不算收入或支出，不會出現在現金流量表，只反映在資產負債表
-
-### 餘額計算
-
-```
-帳戶餘額 = opening_balance
-         + 收入（存入此帳戶）
-         + 價值調整（可正可負）
-         − 支出（從此帳戶付出）
-         + 轉入（to_account_id = 此帳戶）
-         − 轉出（account_id = 此帳戶的轉帳）
-```
-
-信用卡帳戶的餘額是負數，代表欠款。
-
-## 3. 預設分類
-
-刻意精簡，只有大分類、沒有子分類；需要更細時使用者自己在「分類」頁加。每個分類有一個 emoji 圖示（`categories.icon`）。
-
-| 種類 | 預設分類 |
-|---|---|
-| 支出 | 🍱 飲食、🚌 交通、🛍️ 購物、🏠 居住、🎬 娛樂、💊 醫療、🛡️ 保險、👪 家庭、📚 學習、💸 其他 |
-| 收入 | 💼 薪資、🎁 獎金、📈 投資收益、💰 其他收入 |
-
-分類可以新增、改名、換圖示、排序、停用、刪除。刪除有紀錄的分類時，必須選擇把紀錄移到哪個分類。
-
-### 不是分類，而是轉帳的項目
-
-- 繳信用卡費
-- 帳戶間轉帳、提款
-- 貸款**本金**的還款（銀行帳戶 → 貸款帳戶）；**利息**才記為支出
-
-## 4. 舊資料對應方式（初步）
-
-| 舊欄位 | 新系統 |
-|---|---|
-| 餐費 | 支出 > 飲食（未細分） |
-| 咖啡 | 支出 > 飲食 > 咖啡飲料 |
-| 交通 | 支出 > 交通，依備註關鍵字細分（加油、一卡通…） |
-| 其他 | 支出 > 依備註關鍵字分類，對不上的歸到「其他」 |
-| 信用卡欄 | 匯入到一個「信用卡（舊資料合併）」帳戶 |
-| 銀行異動 | 依金額正負記為收入或支出，分類先標成「未分類」，之後在網頁上補 |
-| 月底餘額 | 用來驗證匯入結果，不直接匯入 |
-
-關鍵字對照表（例如「加油」→ 交通 > 加油、「健保」→ 醫療保健 > 健保補繳）會做成一個設定檔，方便你逐步調整。
-
-## 5. 第一版暫不處理
-
-- 一筆交易拆成多個分類（split）：先用多筆交易代替
-- 預算
-- 標籤
-- 外幣、股票、房貸、信貸（第二版）
-
-
-## 外匯（fx_trades、fx_rates）
-
-換匯是資產之間的轉換，不是消費，所以獨立於 `transactions`，不會出現在明細，也不算收入或支出。
-
-### fx_trades
-
-| 欄位 | 說明 |
-|---|---|
-| kind | `exchange` 換匯、`interest` 外幣利息 |
-| form | `spot` 即期、`cash` 現鈔（分開計算持有量與平均成本） |
-| from_currency / from_amount | 付出的幣別與金額（利息為空） |
-| to_currency / to_amount | 取得的幣別與金額 |
-| rate | 使用者輸入的匯率（顯示用；計算以實際金額為準） |
-| account_id | 牽涉新台幣時，扣款或入帳的銀行帳戶 |
-
-金額以「百分之一單位」的整數儲存（USD 12.34 → 1234）。
-
-### fx_rates
-
-使用者更新的「目前匯率」（1 外幣 = ? 新台幣），用來估算外幣現值。沒有更新過時，用最近一次換匯的匯率。
-
-### 計算規則（沿用原本試算表）
-
-- 新台幣買外幣：持有量增加，成本加上付出的新台幣
-- 外幣利息：持有量增加、成本不變（平均成本下降）
-- 賣外幣換新台幣：依平均成本扣成本，差額為已實現損益
-- 外幣換外幣：依平均成本把成本從賣出的幣別移到買入的幣別
-- 任何時間點都不能賣超過當時的持有量
-- 銀行帳戶餘額會加上換匯的新台幣進出
+貸款繳款時，本金是還債，不算支出；利息和手續費才算支出。借出去的錢列為資產，收到的利息算收入。
