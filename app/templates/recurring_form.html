@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% set editing = rule is not none %}
+{% block title %}{{ "編輯" if editing else "新增" }}固定收支 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="row"><a href="/recurring" class="btn btn-sm btn-ghost">‹ 固定收支</a></div>
+  <h1>{{ "編輯" if editing else "新增" }}固定收支</h1>
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+  <form class="card card-pad recurring-form" method="post" action="{{ '/recurring/' ~ rule.id if editing else '/recurring/new' }}">
+    <div class="seg">
+      {% for value, label in [("expense", "支出"), ("income", "收入"), ("transfer", "轉帳")] %}
+      <input type="radio" name="type" id="rt-{{ value }}" value="{{ value }}" {% if form.type == value %}checked{% endif %}>
+      <label for="rt-{{ value }}">{{ label }}</label>
+      {% endfor %}
+    </div>
+
+    <label class="field">
+      <span class="label">名稱</span>
+      <input class="input" name="name" value="{{ form.name }}" placeholder="例如：薪資、壽險、給家裡、每月存款" required autocomplete="off">
+    </label>
+
+    <div class="grid2">
+      <label class="field">
+        <span class="label">金額</span>
+        <input class="input" name="amount" value="{{ form.amount }}" inputmode="decimal" placeholder="0" required autocomplete="off">
+      </label>
+      <label class="field">
+        <span class="label">每月幾號</span>
+        <input class="input" name="day" value="{{ form.day }}" inputmode="numeric" required>
+        <div class="hint">31 號遇到小月會用月底</div>
+      </label>
+    </div>
+
+    <label class="field" data-rt="expense">
+      <span class="label">分類</span>
+      <select class="input" name="expense_category_id">
+        <option value="">請選擇</option>
+        {% for c in expense_cats %}<option value="{{ c.id }}" {% if form.expense_category_id == c.id|string %}selected{% endif %}>{{ c.display_icon }} {{ c.full_name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field" data-rt="income">
+      <span class="label">分類</span>
+      <select class="input" name="income_category_id">
+        <option value="">請選擇</option>
+        {% for c in income_cats %}<option value="{{ c.id }}" {% if form.income_category_id == c.id|string %}selected{% endif %}>{{ c.display_icon }} {{ c.full_name }}</option>{% endfor %}
+      </select>
+    </label>
+
+    <label class="field">
+      <span class="label" data-rt-label>帳戶</span>
+      <select class="input" name="account_id" required>
+        <option value="">請選擇</option>
+        {% for a in accounts %}<option value="{{ a.id }}" {% if form.account_id == a.id|string %}selected{% endif %}>{{ a.icon }} {{ a.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="field" data-rt="transfer">
+      <span class="label">轉到哪個帳戶</span>
+      <select class="input" name="to_account_id">
+        <option value="">請選擇</option>
+        {% for a in accounts %}<option value="{{ a.id }}" {% if form.to_account_id == a.id|string %}selected{% endif %}>{{ a.icon }} {{ a.name }}</option>{% endfor %}
+      </select>
+    </label>
+
+    <ul class="card list field" style="box-shadow:none">
+      <li>
+        <label class="list-row" for="auto">
+          <span class="icon sm">⚡</span>
+          <span class="list-main">
+            <div class="list-title">到期自動記下</div>
+            <div class="list-sub">金額每次都一樣時用（例如保險、每月存款）。關掉的話，到期會在明細頁提醒你確認</div>
+          </span>
+          <input type="checkbox" class="switch" id="auto" name="auto" value="1" {% if form.auto %}checked{% endif %}>
+        </label>
+      </li>
+    </ul>
+
+    <div class="grid2">
+      <label class="field">
+        <span class="label">{{ "下一次從哪天起" if editing else "從哪天開始" }}</span>
+        <input class="input" type="date" name="start_date" value="{{ form.start_date }}" required>
+      </label>
+      <label class="field">
+        <span class="label">到哪天結束（選填）</span>
+        <input class="input" type="date" name="end_date" value="{{ form.end_date }}">
+      </label>
+    </div>
+
+    <label class="field">
+      <span class="label">備註（選填）</span>
+      <input class="input" name="note" value="{{ form.note }}" autocomplete="off">
+    </label>
+
+    <button class="btn btn-primary btn-block" type="submit" style="margin-top:12px">{{ "儲存" if editing else "新增" }}</button>
+  </form>
+
+  {% if editing %}
+  <div class="card card-pad stack" style="gap:8px">
+    <form method="post" action="/recurring/{{ rule.id }}/toggle">
+      <button class="btn btn-block" type="submit">{{ "停用（之後不再提醒）" if rule.is_active else "重新啟用" }}</button>
+    </form>
+    <form method="post" action="/recurring/{{ rule.id }}/delete" onsubmit="return confirm('確定要刪除這個固定收支嗎？已經記下的明細不會被刪掉。');">
+      <button class="btn btn-block btn-danger" type="submit">刪除</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+<script>
+  (() => {
+    const form = document.querySelector(".recurring-form");
+    const sync = () => {
+      const t = form.querySelector("input[name=type]:checked").value;
+      form.querySelectorAll("[data-rt]").forEach((el) => el.classList.toggle("hidden", el.dataset.rt !== t));
+      form.querySelector("[data-rt-label]").textContent = t === "income" ? "存入帳戶" : t === "transfer" ? "從哪個帳戶轉出" : "付款帳戶";
+    };
+    form.querySelectorAll("input[name=type]").forEach((r) => r.addEventListener("change", sync));
+    sync();
+  })();
+</script>
+{% endblock %}

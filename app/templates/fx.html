@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+{% block title %}外匯 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="row">
+    <h1>外匯</h1>
+    <div class="spacer"></div>
+    {% if has_banks %}
+    <a class="btn btn-primary btn-sm" href="/fx/new" hx-get="/fx/new" hx-target="#sheet-content">＋ 換匯</a>
+    {% endif %}
+  </div>
+
+  {% if fx_accounts|length > 1 %}
+  <nav class="tabs tabs-scroll" aria-label="帳戶">
+    <a href="/fx" class="{{ 'active' if view == '' }}">全部</a>
+    {% for a in fx_accounts %}
+    <a href="/fx?view=a{{ a.id }}" class="{{ 'active' if view == 'a' ~ a.id }}">{{ a.icon }} {{ a.name }}</a>
+    {% endfor %}
+  </nav>
+  {% if account %}<p class="small muted" style="margin:-4px 0 0">外幣利息沒有記銀行，算在當時持有那個幣別的帳戶。</p>{% endif %}
+  {% endif %}
+
+  {% if not has_banks %}
+  <div class="card empty">
+    <div class="big">🏦</div>
+    <p>換匯需要一個扣款或入帳的帳戶：現金帳戶，或在銀行帳戶的設定裡勾選「外匯」。</p>
+    <a class="btn btn-primary" href="/accounts">到帳戶設定</a>
+  </div>
+  {% endif %}
+
+  <div class="card stats">
+    <div><div class="k">外幣現值</div><div class="v">{{ fmt_twd(ov.total_value) }}</div></div>
+    <div><div class="k">未實現損益</div><div class="v {{ 'income' if ov.unrealized > 0 else 'expense' if ov.unrealized < 0 }}">{{ fmt_twd(ov.unrealized, True) }}</div></div>
+    <div><div class="k">已實現損益</div><div class="v {{ 'income' if ov.realized > 0 else 'expense' if ov.realized < 0 }}">{{ fmt_twd(ov.realized, True) }}</div></div>
+  </div>
+
+  {# ---------------- 持有部位 ---------------- #}
+  <div>
+    <div class="section-title"><h3>目前持有</h3>{% include "partials/market_update.html" %}</div>
+    {% if ov.positions %}
+    <ul class="card list">
+      {% for p in ov.positions %}
+      {% set h = p.holding %}
+      <li>
+        <div class="list-row" style="cursor:default;align-items:flex-start">
+          <span class="icon" style="font-size:.8rem;font-weight:800">{{ h.currency }}</span>
+          <span class="list-main">
+            <div class="list-title">{{ names[h.currency] }} · {{ forms[h.form] }}</div>
+            <div class="list-sub">持有 {{ fmt(h.qty, h.currency) }} {{ h.currency }}</div>
+            <div class="list-sub">平均成本 {{ fmt_avg(h.avg_rate) }} · 成本 {{ fmt_twd(h.cost) }}</div>
+            <div class="list-sub" style="white-space:normal;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px">
+              <span>目前匯率 {{ fmt_rate(p.rate) }}{% if p.rate_date %}（{{ p.rate_date.month }}/{{ p.rate_date.day }}）{% endif %}</span>
+              <a class="btn btn-sm" style="height:28px;padding:0 10px;font-size:.8rem"
+                 href="/fx/rate?currency={{ h.currency }}" hx-get="/fx/rate?currency={{ h.currency }}" hx-target="#sheet-content">更新匯率</a>
+            </div>
+          </span>
+          <span style="text-align:right">
+            <div class="list-amount">{{ fmt_twd(p.value) }}</div>
+            {% if p.unrealized is not none %}
+            <div class="small {{ 'income' if p.unrealized > 0 else 'expense' if p.unrealized < 0 else 'muted' }}">
+              {{ fmt_twd(p.unrealized, True) }}
+            </div>
+            {% endif %}
+          </span>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="card empty small">目前沒有持有外幣</div>
+    {% endif %}
+  </div>
+
+  {# ---------------- 年度每月總額 ---------------- #}
+  {% if has_year_data %}
+  <div>
+    <div class="section-title"><h3>{{ year }} 年每月總額</h3><span class="small muted">點月份看明細</span></div>
+    <div class="card table-wrap">
+      <table class="report">
+        <thead>
+          <tr><th>月份</th><th>筆數</th><th>換匯投入</th><th>換回台幣</th><th>淨投入</th><th>利息（約）</th><th>已實現</th><th>月底現值</th></tr>
+        </thead>
+        <tbody>
+          {% for s in year_stats %}
+          <tr class="{{ 'eq' if s.month == month }}" style="{{ 'background:var(--primary-soft)' if s.month == month }}">
+            <td><a href="/fx?month={{ year }}-{{ '%02d' % s.month }}{{ vq }}#month">{{ s.month }} 月</a></td>
+            <td class="{{ 'dim' if not s.count }}">{{ s.count or "–" }}</td>
+            <td class="{{ 'dim' if not s.twd_in }}">{{ "{:,}".format(s.twd_in) if s.twd_in else "–" }}</td>
+            <td class="{{ 'dim' if not s.twd_out }}">{{ "{:,}".format(s.twd_out) if s.twd_out else "–" }}</td>
+            <td class="{{ 'dim' if not s.net_in }}">{{ "{:,}".format(s.net_in) if s.net_in else "–" }}</td>
+            <td class="{{ 'income' if s.interest_twd else 'dim' }}">{{ "+{:,}".format(s.interest_twd) if s.interest_twd else "–" }}</td>
+            <td class="{{ 'income' if s.realized > 0 else 'expense' if s.realized < 0 else 'dim' }}">{{ fmt_twd(s.realized, True) if s.realized else "–" }}</td>
+            <td class="{{ 'dim' if not s.end_value }}">{{ "{:,}".format(s.end_value) if s.end_value else "–" }}</td>
+          </tr>
+          {% endfor %}
+          <tr class="sum">
+            <td>全年</td>
+            <td>{{ year_totals.count }}</td>
+            <td>{{ "{:,}".format(year_totals.twd_in) }}</td>
+            <td>{{ "{:,}".format(year_totals.twd_out) }}</td>
+            <td>{{ "{:,}".format(year_totals.twd_in - year_totals.twd_out) }}</td>
+            <td class="income">{{ "+{:,}".format(year_totals.interest_twd) if year_totals.interest_twd else "–" }}</td>
+            <td>{{ fmt_twd(year_totals.realized, True) }}</td>
+            <td></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  {# ---------------- 每月 ---------------- #}
+  <div id="month">
+    <div class="section-title"><h3>每月明細</h3></div>
+    <div class="month-switch">
+      <a href="/fx?month={{ prev_month }}{{ vq }}#month" aria-label="上個月">‹</a>
+      <span class="label">{{ year }} 年 {{ month }} 月</span>
+      <a href="/fx?month={{ next_month }}{{ vq }}#month" aria-label="下個月">›</a>
+    </div>
+  </div>
+
+  <div class="card stats" style="grid-template-columns:repeat(2,1fr)">
+    <div><div class="k">換匯投入（台幣）</div><div class="v">{{ "{:,}".format(stat.twd_in) }}</div></div>
+    <div><div class="k">換回台幣</div><div class="v">{{ "{:,}".format(stat.twd_out) }}</div></div>
+    <div style="border-left:0;border-top:1px solid var(--border)"><div class="k">利息（約台幣）</div><div class="v income">{{ "+{:,}".format(stat.interest_twd) if stat.interest_twd else 0 }}</div></div>
+    <div style="border-top:1px solid var(--border)"><div class="k">已實現損益</div><div class="v {{ 'income' if stat.realized > 0 else 'expense' if stat.realized < 0 }}">{{ fmt_twd(stat.realized, True) }}</div></div>
+  </div>
+
+  {% if stat.end_value is not none %}
+  {% set change = stat.end_value - (prev_value or 0) %}
+  <div class="card card-pad row">
+    <span class="list-main">
+      <div class="small muted">月底外幣現值</div>
+      <div style="font-size:1.2rem;font-weight:700">{{ "{:,}".format(stat.end_value) }}</div>
+    </span>
+    <span style="text-align:right">
+      <div class="small muted">較上月</div>
+      <div class="{{ 'income' if change > 0 else 'expense' if change < 0 else 'muted' }}" style="font-weight:700">{{ "+" if change > 0 }}{{ "{:,}".format(change) }}</div>
+    </span>
+  </div>
+  {% endif %}
+
+  {% if stat.currencies %}
+  <div class="card table-wrap">
+    <table class="report">
+      <thead><tr><th>幣別</th><th>換入</th><th>換出</th><th>利息</th><th>月底持有</th><th>月底現值</th></tr></thead>
+      <tbody>
+        {% for c in stat.currencies %}
+        <tr>
+          <td>{{ c.currency }} {{ names[c.currency] }}</td>
+          <td class="{{ 'dim' if not c.bought }}">{{ fmt(c.bought, c.currency) if c.bought else "–" }}</td>
+          <td class="{{ 'dim' if not c.sold }}">{{ fmt(c.sold, c.currency) if c.sold else "–" }}</td>
+          <td class="{{ 'income' if c.interest else 'dim' }}">{{ "+" ~ fmt(c.interest, c.currency) if c.interest else "–" }}</td>
+          <td>{{ fmt(c.end_qty, c.currency) if c.end_qty else "–" }}</td>
+          <td>{{ "{:,}".format(c.end_value) if c.end_value is not none else "–" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <div>
+    {% if not by_date %}<div class="card empty small">這個月沒有換匯紀錄</div>{% endif %}
+    {% for d, items in by_date %}
+    <div class="day-head"><span>{{ d.month }} 月 {{ d.day }} 日</span></div>
+    <ul class="card list">
+      {% for t in items %}
+      <li>
+        <a class="list-row" href="/fx/{{ t.id }}/edit" hx-get="/fx/{{ t.id }}/edit" hx-target="#sheet-content">
+          {% if t.kind == "interest" %}
+          <span class="icon income">💰</span>
+          <span class="list-main">
+            <div class="list-title">{{ t.to_currency }} 利息</div>
+            <div class="list-sub">{{ forms[t.form] }}{{ " · " ~ t.note if t.note }}</div>
+          </span>
+          <span class="list-amount income">+{{ fmt(cents(t.to_amount), t.to_currency) }} {{ t.to_currency }}</span>
+          {% else %}
+          <span class="icon">💱</span>
+          <span class="list-main">
+            <div class="list-title">{{ t.from_currency }} → {{ t.to_currency }}{{ " · " ~ t.note if t.note }}</div>
+            <div class="list-sub">
+              付出 {{ fmt(cents(t.from_amount), t.from_currency) }} {{ t.from_currency }} · 匯率 {{ t.rate }}{{ " · " ~ t.account.name if t.account }}{{ " · " ~ forms[t.form] }}
+            </div>
+          </span>
+          <span class="list-amount">{{ fmt(cents(t.to_amount), t.to_currency) }} {{ t.to_currency }}</span>
+          {% endif %}
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endfor %}
+  </div>
+
+  <p class="small muted">
+    換匯是把錢從一種資產換成另一種，不是消費，所以不會出現在明細，也不算收入或支出。
+    用新台幣買外幣時，扣款的銀行帳戶餘額會減少；外幣的價值則列在「資產負債表」的「外幣」。
+  </p>
+</div>
+{% endblock %}

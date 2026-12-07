@@ -1,0 +1,11 @@
+<div {% if oob %}id="sc-toast" hx-swap-oob="innerHTML"{% endif %}>
+<div class="alert {{ 'alert-ok' if ok else 'alert-error' }} sc-toast">
+  <span>{{ message }}</span>
+  {% if records %}
+  <form hx-post="/shortcuts/undo" hx-target="#sc-toast" style="margin:0">
+    <input type="hidden" name="records" value="{{ records }}">
+    <button class="btn btn-sm" type="submit">復原</button>
+  </form>
+  {% endif %}
+</div>
+</div>

@@ -1,0 +1,63 @@
+<div id="tx-list" {% if oob %}hx-swap-oob="true"{% endif %}>
+{% if view == "calendar" %}
+  {# ---------------- 月曆 ---------------- #}
+  <div class="card cal">
+    <div class="cal-head">{% for w in "日一二三四五六" %}<span>{{ w }}</span>{% endfor %}</div>
+    {% for week in weeks %}
+    <div class="cal-week">
+      {% for d, in_month, spent, earned, count in week %}
+      {% if in_month %}
+      <a class="cal-day {{ 'selected' if d == day }} {{ 'today' if d == today }}"
+         href="/transactions?month={{ month_str }}&view=calendar&day={{ d.isoformat() }}"
+         hx-get="/transactions?month={{ month_str }}&view=calendar&day={{ d.isoformat() }}"
+         hx-select="main" hx-target="main" hx-swap="outerHTML" hx-push-url="true">
+        <span class="n">{{ d.day }}</span>
+        {% if spent %}<span class="amt expense"><span class="full">-{{ spent|money }}</span><span class="short">-{{ spent|compact }}</span></span>{% endif %}
+        {% if earned %}<span class="amt income"><span class="full">+{{ earned|money }}</span><span class="short">+{{ earned|compact }}</span></span>{% endif %}
+        {% if count and not spent and not earned %}<span class="dot"></span>{% endif %}
+      </a>
+      {% else %}
+      <span class="cal-day out"><span class="n">{{ d.day }}</span></span>
+      {% endif %}
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="day-head">
+    <span>{{ day.month }} 月 {{ day.day }} 日 週{{ day|weekday }}</span>
+    <span class="num">
+      {% if day_spent %}支出 {{ day_spent|money }}{% endif %}
+      {% if day_earned %}{{ " · " if day_spent }}收入 {{ day_earned|money }}{% endif %}
+    </span>
+  </div>
+  {% if day_items %}
+  <ul class="card list">
+    {% for t in day_items %}{% include "partials/tx_row.html" %}{% endfor %}
+  </ul>
+  {% else %}
+  <div class="card empty small">這天沒有紀錄</div>
+  {% endif %}
+
+{% else %}
+  {# ---------------- 整月清單 ---------------- #}
+  {% if not days %}
+  <div class="card empty">
+    <div class="big">🧾</div>
+    <p>這個月還沒有紀錄</p>
+  </div>
+  {% endif %}
+  {% for d, items, spent, earned in days %}
+  <div class="day-head">
+    <span>{{ d.month }} 月 {{ d.day }} 日 週{{ d|weekday }}</span>
+    <span class="num">
+      {% if spent %}支出 {{ spent|money }}{% endif %}
+      {% if earned %}{{ " · " if spent }}收入 {{ earned|money }}{% endif %}
+    </span>
+  </div>
+  <ul class="card list">
+    {% for t in items %}{% include "partials/tx_row.html" %}{% endfor %}
+  </ul>
+  {% endfor %}
+{% endif %}
+</div>

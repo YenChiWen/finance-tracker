@@ -1,0 +1,12 @@
+.venv
+.git
+.claude
+data
+backups
+import_out
+resources
+tests
+docs
+__pycache__
+*.pyc
+.env

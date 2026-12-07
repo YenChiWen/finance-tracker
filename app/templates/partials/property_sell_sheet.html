@@ -1,0 +1,36 @@
+{% set action = "/properties/" ~ p.id ~ "/sell" %}
+<div class="sheet-head">
+  <h2>出售 · {{ p.name }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+<form class="sheet-body" method="post" action="{{ action }}"
+      {% if not fullpage %}hx-post="{{ action }}" hx-target="#sheet-content"{% endif %}>
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <p class="small muted">總成本 {{ fmt_int(st.cost) }}{% if st.loan_balance %} · 房貸還欠 {{ fmt_int(st.loan_balance) }}（清償請到貸款頁記一筆還本金）{% endif %}</p>
+  <div class="grid2">
+    <label class="field">
+      <span class="label">售價</span>
+      <input class="input" name="price" value="{{ form.price }}" inputmode="numeric" autocomplete="off" required>
+    </label>
+    <label class="field">
+      <span class="label">出售費用（選填）</span>
+      <input class="input" name="costs" value="{{ form.costs }}" inputmode="numeric" placeholder="仲介、土增稅、房地合一稅" autocomplete="off">
+    </label>
+    <label class="field">
+      <span class="label">日期</span>
+      <input class="input" type="date" name="date" value="{{ form.date }}" required>
+    </label>
+  </div>
+  <div class="field">
+    <span class="label">價金存入哪個帳戶</span>
+    <div class="chips scroll">
+      <input type="radio" name="account_id" id="psa-none" value="" {% if not form.account_id %}checked{% endif %}>
+      <label class="chip" for="psa-none">不經過帳戶</label>
+      {% for a in accounts %}
+      <input type="radio" name="account_id" id="psa-{{ a.id }}" value="{{ a.id }}" {% if form.account_id == a.id %}checked{% endif %}>
+      <label class="chip" for="psa-{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  <button type="submit" class="btn btn-primary btn-block">記下出售</button>
+</form>

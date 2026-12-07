@@ -1,0 +1,79 @@
+{% from "macros/shortcut_field.html" import input %}
+<div class="sheet-head">
+  <h2>{{ "編輯快捷鍵" if sc else "新增快捷鍵" }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+{% set action_url = "/shortcuts/" ~ sc.id if sc else "/shortcuts" %}
+<form class="sheet-body sc-form" method="post" action="{{ action_url }}" hx-post="{{ action_url }}" hx-target="#sheet-content">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <input type="hidden" name="sc_id" value="{{ sc.id if sc else '' }}">
+  <div class="grid2">
+    <label class="field">
+      <span class="label">名稱</span>
+      <input class="input" name="name" value="{{ form.name }}" placeholder="例如 發薪日、家用、房貸" autocomplete="off">
+    </label>
+    <label class="field">
+      <span class="label">圖示</span>
+      <input class="input" name="icon" value="{{ form.icon }}" list="sc-icons" autocomplete="off">
+      <datalist id="sc-icons">{% for i in icons %}<option value="{{ i }}">{% endfor %}</datalist>
+    </label>
+  </div>
+
+  {% for st in form.steps %}
+  {% set i = loop.index0 %}
+  {% set a = actions[st.action] %}
+  <div class="sc-step">
+    <div class="sc-step-head">
+      <span class="sc-step-no">{{ loop.index }}</span>
+      <b>{{ a.icon }} {{ a.label }}</b>
+      <span class="spacer"></span>
+      {% if not loop.first %}<button type="button" class="btn btn-sm btn-ghost" name="op" value="up:{{ i }}"
+              hx-post="/shortcuts/form" hx-target="#sheet-content" title="上移">↑</button>{% endif %}
+      <button type="button" class="btn btn-sm btn-ghost" name="op" value="remove:{{ i }}"
+              hx-post="/shortcuts/form" hx-target="#sheet-content" title="移除">✕</button>
+    </div>
+    <input type="hidden" name="s{{ i }}_action" value="{{ st.action }}">
+    {% if a.desc %}<p class="hint" style="margin:0 0 6px">{{ a.desc }}</p>{% endif %}
+    {% for f in a.fields %}
+    {% set asked = f.name in st.ask %}
+    <div class="sc-field">
+      <span class="label">{{ f.label }}{% if f.required %} <span class="muted">*</span>{% endif %}</span>
+      {{ input("s" ~ i ~ "_v_" ~ f.name, f, st["values"].get(f.name, ""), choices) }}
+      <label class="sc-ask" title="執行時才問這一欄">
+        <input type="checkbox" name="s{{ i }}_ask_{{ f.name }}" value="1" {% if asked %}checked{% endif %}> 每次詢問
+      </label>
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+
+  <details class="sc-add" {% if not form.steps %}open{% endif %}>
+    <summary class="btn btn-block">＋ 加入動作</summary>
+    <div class="sc-add-list">
+      {% for group, items in groups %}
+      <div class="small muted" style="margin-top:6px">{{ group }}</div>
+      <div class="chips">
+        {% for a in items %}
+        <button type="button" class="chip" name="op" value="add:{{ a.key }}" hx-post="/shortcuts/form" hx-target="#sheet-content">{{ a.icon }} {{ a.label }}</button>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+
+  <label class="list-row" for="sc-confirm" style="padding:4px 0">
+    <span class="list-main">
+      <div class="list-title">執行前先確認</div>
+      <div class="list-sub">打開：每次都先顯示所有欄位，可以改日期、金額再記；關閉：只問「每次詢問」的欄位，沒有就按一下直接記下（可以復原）</div>
+    </span>
+    <input type="checkbox" class="switch" id="sc-confirm" name="confirm" value="1" {% if form.confirm %}checked{% endif %}>
+  </label>
+
+  <button class="btn btn-primary btn-block" type="submit">{{ "儲存" if sc else "建立" }}</button>
+</form>
+{% if sc %}
+<form method="post" action="/shortcuts/{{ sc.id }}/delete" hx-post="/shortcuts/{{ sc.id }}/delete"
+      hx-confirm="刪除快捷鍵「{{ sc.name }}」？（已經記下的紀錄不受影響）" style="padding:0 16px 16px">
+  <button class="btn btn-block btn-danger" type="submit">刪除</button>
+</form>
+{% endif %}

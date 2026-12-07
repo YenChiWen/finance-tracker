@@ -1,0 +1,12 @@
+<div id="tx-summary" {% if oob %}hx-swap-oob="true"{% endif %}>
+<div class="card stats">
+  <div><div class="k">日常支出</div><div class="v expense">{{ expense_total|money }}</div></div>
+  <div><div class="k">日常收入</div><div class="v income">{{ income_total|money }}</div></div>
+  <div><div class="k">結餘</div><div class="v">{{ (income_total - expense_total)|money }}</div></div>
+</div>
+{% if module_totals and (module_totals[0] or module_totals[1]) %}
+<a class="small muted module-hint" href="/reports/monthly?month={{ month_str }}">
+  另有{% if module_totals[1] %}貸款／質押利息 <span class="expense num">{{ module_totals[1]|money }}</span>{% endif %}{% if module_totals[0] and module_totals[1] %}、{% endif %}{% if module_totals[0] %}股利／借出利息 <span class="income num">{{ module_totals[0]|money }}</span>{% endif %}，完整收支見月報表 ›
+</a>
+{% endif %}
+</div>

@@ -1,0 +1,18 @@
+{# 快捷鍵的欄位輸入：依欄位種類畫出輸入框或下拉選單 #}
+{% macro input(name, f, value, choices) -%}
+{% if f.kind == "choice" %}
+<select class="input" name="{{ name }}">
+  {% if not f.required %}<option value="">—</option>{% endif %}
+  {% for v, label in f.choices %}<option value="{{ v }}" {% if value == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
+</select>
+{% elif f.kind in choices %}
+<select class="input" name="{{ name }}">
+  <option value="">{{ "—" }}</option>
+  {% for v, label in choices[f.kind] %}<option value="{{ v }}" {% if value|string == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
+</select>
+{% else %}
+<input class="input" name="{{ name }}" value="{{ value }}" autocomplete="off"
+       {% if f.kind == "amount" %}inputmode="numeric"{% elif f.kind == "decimal" %}inputmode="decimal"{% endif %}
+       {% if f.hint %}placeholder="{{ f.hint }}"{% endif %}>
+{% endif %}
+{%- endmacro %}

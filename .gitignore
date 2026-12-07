@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+.env
+.claude/
+
+# 資料與備份
+data/
+backups/
+import_out/
+*.db
+*.xls
+*.xlsx
+*.numbers
+*.pdf

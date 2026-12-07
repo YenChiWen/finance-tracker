@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}{{ year }} 年 {{ month }} 月 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="row" style="flex-wrap:wrap">
+    <div class="month-switch">
+      <a href="/transactions?month={{ prev_month }}&view={{ view }}{{ fq }}" aria-label="上個月">‹</a>
+      <span class="label">{{ year }} 年 {{ month }} 月</span>
+      <a href="/transactions?month={{ next_month }}&view={{ view }}{{ fq }}" aria-label="下個月">›</a>
+    </div>
+    <div class="spacer"></div>
+    <div class="tabs" style="width:auto">
+      <a href="/transactions?month={{ month_str }}&view=list{{ fq }}" class="{{ 'active' if view == 'list' }}" style="padding:6px 14px">清單</a>
+      <a href="/transactions?month={{ month_str }}&view=calendar{{ fq }}" class="{{ 'active' if view == 'calendar' }}" style="padding:6px 14px">月曆</a>
+      <a href="/categories" style="padding:6px 14px">分類</a>
+      <a href="/recurring" style="padding:6px 14px">固定</a>
+    </div>
+  </div>
+
+  {% if reminders %}
+  <ul class="card list reminders">
+    {% for r in reminders %}
+    <li class="rem-{{ r.level }}">
+      <div class="list-row">
+        <span class="icon sm">{{ r.icon }}</span>
+        <a class="list-main" href="{{ r.href or '#' }}" style="color:inherit">
+          <div class="list-title">{{ r.title }}</div>
+          <div class="list-sub">{{ r.sub }}</div>
+        </a>
+        {% if r.rule_id %}
+        <form method="post" action="/recurring/{{ r.rule_id }}/confirm" class="rem-actions">
+          <input type="hidden" name="back" value="/transactions?month={{ month_str }}&view={{ view }}">
+          <input class="input rem-amount" name="amount" value="{{ r.amount }}" inputmode="decimal" aria-label="金額">
+          <button class="btn btn-sm btn-primary" type="submit">記下</button>
+          <button class="btn btn-sm btn-ghost" type="submit" formaction="/recurring/{{ r.rule_id }}/skip" title="這一期沒有這筆">略過</button>
+        </form>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% include "partials/tx_summary.html" %}
+
+  <form class="tx-search row" method="get" action="/transactions">
+    <input type="hidden" name="month" value="{{ month_str }}">
+    <input type="hidden" name="view" value="{{ view }}">
+    {% if filter_account_id %}<input type="hidden" name="account" value="{{ filter_account_id }}">{% endif %}
+    <input class="input" type="search" name="q" value="{{ filter_query }}" placeholder="🔍 查這個月：備註、分類、帳戶或金額" autocomplete="off">
+    <select class="input" name="category" onchange="this.form.submit()" aria-label="分類">
+      <option value="">全部分類</option>
+      {% for c in all_categories %}<option value="{{ c.id }}" {% if c.id == filter_category_id %}selected{% endif %}>{{ c.full_name }}</option>{% endfor %}
+    </select>
+  </form>
+
+  {% if filter_account_id or filter_category_id or filter_query %}
+  <div class="row small">
+    <span class="muted">只顯示：</span>
+    {% if filter_query %}<span class="subchip">🔍 {{ filter_query }}</span>{% endif %}
+    {% for a in all_accounts if a.id == filter_account_id %}<span class="subchip">{{ a.icon }} {{ a.name }}</span>{% endfor %}
+    {% for c in all_categories if c.id == filter_category_id %}<span class="subchip">{{ c.display_icon }} {{ c.full_name }}</span>{% endfor %}
+    <a href="/transactions?month={{ month_str }}&view={{ view }}">清除</a>
+  </div>
+  {% endif %}
+
+  {% if not has_accounts %}
+  <div class="card empty">
+    <div class="big">👋</div>
+    <p>歡迎！先新增一個帳戶（例如現金或銀行帳戶），就可以開始記帳。</p>
+    <a class="btn btn-primary" href="/accounts/new">新增帳戶</a>
+  </div>
+  {% else %}
+  {% include "partials/tx_list.html" %}
+  {% endif %}
+</div>
+
+{% if has_accounts %}
+{% set new_url = "/transactions/new?month=" ~ month_str ~ "&view=" ~ view ~ "&day=" ~ day.isoformat() %}
+<a class="fab" href="{{ new_url }}" hx-get="{{ new_url }}" hx-target="#sheet-content" hx-push-url="false">＋ 記一筆</a>
+{% endif %}
+{% endblock %}

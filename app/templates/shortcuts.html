@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}快捷鍵 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="row">
+    <h1>快捷鍵</h1>
+    <div class="spacer"></div>
+    <a class="btn btn-primary btn-sm" href="/shortcuts/new" hx-get="/shortcuts/new" hx-target="#sheet-content">＋ 新增</a>
+  </div>
+
+  <div id="sc-toast"></div>
+
+  {% if items %}
+  <div class="sc-grid">
+    {% for sc, summary, ask in items %}
+    {% if ask %}
+    <button type="button" class="sc-btn" hx-get="/shortcuts/{{ sc.id }}/run" hx-target="#sheet-content">
+    {% else %}
+    <button type="button" class="sc-btn" hx-post="/shortcuts/{{ sc.id }}/run" hx-target="#sc-toast" hx-disabled-elt="this">
+    {% endif %}
+      <span class="sc-icon">{{ sc.icon }}</span>
+      <span class="sc-name">{{ sc.name }}</span>
+      <span class="sc-mode {{ '' if ask else 'auto' }}">{{ ("先確認" if not sc.auto else "會詢問") if ask else "直接記下" }}</span>
+    </button>
+    {% endfor %}
+  </div>
+  <p class="small muted" style="margin:-4px 0 0">「直接記下」用今天的日期寫入，記完可以按「復原」；「會詢問」只問你設定成每次詢問的欄位；「先確認」會列出所有欄位讓你改。一個快捷鍵可以串好幾個動作，依序執行。</p>
+
+  <div>
+    <div class="section-title"><h3>設定</h3><span class="small muted">拖曳排序，點一下修改</span></div>
+    <ul class="card list" data-sortable="/shortcuts/reorder">
+      {% for sc, summary, ask in items %}
+      {% set url = "/shortcuts/" ~ sc.id ~ "/edit" %}
+      <li data-id="{{ sc.id }}">
+        <a class="list-row" href="{{ url }}" hx-get="{{ url }}" hx-target="#sheet-content">
+          <span class="drag-handle" title="拖曳排序" aria-label="拖曳排序">⋮⋮</span>
+          <span class="icon sm">{{ sc.icon }}</span>
+          <span class="list-main">
+            <div class="list-title">{{ sc.name }}</div>
+            <div class="list-sub">{{ summary }}</div>
+          </span>
+          <span class="list-amount small muted">{{ ("先確認" if not sc.auto else "會詢問") if ask else "直接記下" }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% else %}
+  <div class="card empty">
+    <div class="big">⚡</div>
+    <p>把常記的一筆存成快捷鍵，例如每月家用 8,000、房貸、信貸繳款、定期買股票，也可以把好幾個動作串在一起（像 iPhone 捷徑），之後按一下就記好。</p>
+    <a class="btn btn-primary" href="/shortcuts/new" hx-get="/shortcuts/new" hx-target="#sheet-content">新增第一個快捷鍵</a>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

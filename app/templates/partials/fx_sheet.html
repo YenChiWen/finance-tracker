@@ -1,0 +1,100 @@
+{% set editing = trade is not none %}
+{% set action = "/fx/" ~ trade.id if editing else "/fx" %}
+
+{% macro currency_select(name, selected, exclude_twd=False) %}
+<select class="input" name="{{ name }}" style="width:auto;flex:none">
+  {% for code, label in currencies if not (exclude_twd and code == "TWD") %}
+  <option value="{{ code }}" {% if code == selected %}selected{% endif %}>{{ code }} {{ label }}</option>
+  {% endfor %}
+</select>
+{% endmacro %}
+
+<div class="sheet-head">
+  <h2>{{ "編輯外匯紀錄" if editing else "換匯" }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+
+<form class="fx-form sheet-body" method="post" action="{{ action }}"
+      {% if not fullpage %}hx-post="{{ action }}" hx-target="#sheet-content"{% endif %}>
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+  <div class="seg">
+    {% for value, label in [("exchange", "換匯"), ("interest", "外幣利息")] %}
+    <input type="radio" name="kind" id="fxkind-{{ value }}" value="{{ value }}" {% if form.kind == value %}checked{% endif %}>
+    <label for="fxkind-{{ value }}">{{ label }}</label>
+    {% endfor %}
+  </div>
+
+  {# ---------- 換匯 ---------- #}
+  <div data-fx-kind="exchange" class="stack">
+    <div class="field">
+      <span class="label">付出</span>
+      <div class="row" style="gap:8px">
+        {{ currency_select("from_currency", form.from_currency) }}
+        <input class="input" name="from_amount" value="{{ form.from_amount }}" inputmode="decimal" placeholder="金額" autocomplete="off">
+      </div>
+    </div>
+    <div class="field">
+      <span class="label">取得</span>
+      <div class="row" style="gap:8px">
+        {{ currency_select("to_currency", form.to_currency) }}
+        <input class="input" name="to_amount" value="{{ form.to_amount }}" inputmode="decimal" placeholder="金額" autocomplete="off">
+      </div>
+    </div>
+    <label class="field">
+      <span class="label" data-rate-label>匯率</span>
+      <input class="input" name="rate" value="{{ form.rate }}" inputmode="decimal" placeholder="例如 30.512" autocomplete="off">
+      <div class="hint">金額和匯率填其中兩個，另一個會自動算出來；以銀行實際扣款的金額為準。</div>
+    </label>
+    <div class="field" data-twd-only>
+      <span class="label" data-account-label>扣款帳戶</span>
+      <div class="chips scroll">
+        {% for a in banks %}
+        <input type="radio" name="account_id" id="fxacc-{{ a.id }}" value="{{ a.id }}"
+               {% if form.account_id == a.id or (not form.account_id and loop.first) %}checked{% endif %}>
+        <label class="chip" for="fxacc-{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  {# ---------- 外幣利息 ---------- #}
+  <div data-fx-kind="interest" class="field">
+    <span class="label">利息</span>
+    <div class="row" style="gap:8px">
+      {{ currency_select("to_currency", form.to_currency if form.to_currency != "TWD" else "USD", True) }}
+      <input class="input" name="to_amount" value="{{ form.to_amount if form.kind == 'interest' else '' }}" inputmode="decimal" placeholder="金額" autocomplete="off">
+    </div>
+    <div class="hint">外幣存款的利息：持有量增加、成本不變，所以平均成本會下降。</div>
+  </div>
+
+  <div class="field">
+    <span class="label">型態</span>
+    <div class="chips">
+      {% for value, label in forms.items() %}
+      <input type="radio" name="form" id="fxform-{{ value.value }}" value="{{ value.value }}" {% if form.form == value.value %}checked{% endif %}>
+      <label class="chip" for="fxform-{{ value.value }}">{{ label }}</label>
+      {% endfor %}
+    </div>
+  </div>
+
+  <label class="field">
+    <span class="label">日期</span>
+    <input class="input" type="date" name="date" value="{{ form.date }}" required>
+  </label>
+
+  <label class="field">
+    <span class="label">備註（選填）</span>
+    <input class="input" name="note" value="{{ form.note }}" autocomplete="off" placeholder="例如：旅遊用">
+  </label>
+
+  <button type="submit" class="btn btn-primary btn-block">{{ "儲存" if editing else "記下" }}</button>
+</form>
+
+{% if editing %}
+<form class="sheet-body" style="padding-top:0" method="post" action="/fx/{{ trade.id }}/delete"
+      {% if fullpage %}onsubmit="return confirm('確定要刪除這筆外匯紀錄嗎？');"
+      {% else %}hx-post="/fx/{{ trade.id }}/delete" hx-target="#sheet-content" hx-confirm="確定要刪除這筆外匯紀錄嗎？"{% endif %}>
+  <button type="submit" class="btn btn-block btn-danger">刪除這筆</button>
+</form>
+{% endif %}

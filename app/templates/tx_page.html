@@ -1,0 +1,9 @@
+{# 整頁的記帳表單：沒有 JavaScript、或從連結直接打開時使用 #}
+{% extends "base.html" %}
+{% block title %}{{ "編輯" if tx else "記一筆" }} · 記帳本{% endblock %}
+{% block body_attrs %}data-page="sheet"{% endblock %}
+{% block content %}
+<div class="card">
+  {% with oob=False, fullpage=True %}{% include "partials/tx_sheet.html" %}{% endwith %}
+</div>
+{% endblock %}

@@ -1,0 +1,9 @@
+{# 整頁的換匯表單：沒有 JavaScript、或從連結直接打開時使用 #}
+{% extends "base.html" %}
+{% block title %}換匯 · 記帳本{% endblock %}
+{% block body_attrs %}data-page="sheet"{% endblock %}
+{% block content %}
+<div class="card">
+  {% with fullpage=True %}{% include "partials/fx_sheet.html" %}{% endwith %}
+</div>
+{% endblock %}

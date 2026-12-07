@@ -1,0 +1,60 @@
+{% set action = "/loans/" ~ loan.id ~ "/pay" %}
+<div class="sheet-head">
+  <h2>{{ "收款" if loan.is_lend else "繳款" }} · {{ loan.name }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+<form class="pay-form sheet-body" method="post" action="{{ action }}"
+      {% if not fullpage %}hx-post="{{ action }}" hx-target="#sheet-content"{% endif %}>
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <p class="small muted">
+    目前餘額 {{ fmt_int(st.balance) }}{% if st.rate %} · 年利率 {{ loan.rate }}%（一個月利息約 {{ fmt_int(st.next_split()[1]) }}）{% endif %}
+    {% if st.in_grace %} · 寬限期中，只繳利息{% endif %}
+  </p>
+  <div class="grid2">
+    <label class="field">
+      <span class="label">本金</span>
+      <input class="input" name="principal" value="{{ form.principal }}" inputmode="numeric" autocomplete="off" placeholder="0">
+    </label>
+    <label class="field">
+      <span class="label">利息</span>
+      <input class="input" name="interest" value="{{ form.interest }}" inputmode="numeric" autocomplete="off" placeholder="0">
+    </label>
+    <label class="field">
+      <span class="label">手續費等（選填）</span>
+      <input class="input" name="fee" value="{{ form.fee }}" inputmode="numeric" autocomplete="off" placeholder="0">
+    </label>
+    <label class="field">
+      <span class="label">日期</span>
+      <input class="input" type="date" name="date" value="{{ form.date }}" required>
+    </label>
+  </div>
+  <div class="hint">已經依目前餘額和利率先算好，跟銀行的繳款明細不同時直接改。只還本金（提前還款）就把利息清成 0。</div>
+  <div class="card card-pad row" style="box-shadow:none">
+    <span class="list-main small muted">{{ "這次收到" if loan.is_lend else "這次付出" }}</span>
+    <strong data-pay-total>–</strong>
+  </div>
+  <div class="field">
+    <span class="label">{{ "存入哪個帳戶" if loan.is_lend else "從哪個帳戶付" }}</span>
+    <div class="chips scroll">
+      <input type="radio" name="account_id" id="pa-none" value="" {% if not form.account_id %}checked{% endif %}>
+      <label class="chip" for="pa-none">不經過帳戶</label>
+      {% for a in accounts %}
+      <input type="radio" name="account_id" id="pa-{{ a.id }}" value="{{ a.id }}" {% if form.account_id == a.id %}checked{% endif %}>
+      <label class="chip" for="pa-{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  <input class="input" name="note" value="{{ form.note }}" placeholder="備註（選填）" autocomplete="off">
+  <button type="submit" class="btn btn-primary btn-block">記下</button>
+</form>
+<script>
+  (() => {
+    const f = document.querySelector(".pay-form");
+    const n = (name) => parseInt((f.elements[name].value || "0").replace(/,/g, ""), 10) || 0;
+    const sync = () => {
+      f.querySelector("[data-pay-total]").textContent = (n("principal") + n("interest") + n("fee")).toLocaleString();
+    };
+    f.addEventListener("input", sync);
+    sync();
+  })();
+</script>

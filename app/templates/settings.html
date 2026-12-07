@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}設定 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <h1>設定</h1>
+  {% if saved %}<div class="alert alert-ok">✓ {{ saved }}</div>{% endif %}
+
+  {# ---------------- 管理：每個主要功能的入口（子頁面從各自頁面裡切換），導覽列全關也找得到 ---------------- #}
+  <div>
+    <div class="section-title"><h3>管理</h3></div>
+    <ul class="card list">
+      {% for item, _children in nav_tree %}
+        <li>
+          <a class="list-row" href="{{ item.href }}">
+            <span class="icon">{{ item.icon }}</span>
+            <span class="list-main">
+              <div class="list-title">{{ item.label }}</div>
+              <div class="list-sub">{{ item.desc }}</div>
+            </span>
+            <span class="muted">›</span>
+          </a>
+        </li>
+      {% endfor %}
+      <li>
+        <a class="list-row" href="/admin" target="_blank" rel="noopener">
+          <span class="icon">🗄️</span>
+          <span class="list-main">
+            <div class="list-title">資料庫</div>
+            <div class="list-sub">直接瀏覽、搜尋、修改每張資料表（進階；修改前會自動備份）</div>
+          </span>
+          <span class="muted">↗</span>
+        </a>
+      </li>
+    </ul>
+  </div>
+
+  {# ---------------- 導覽列 ---------------- #}
+  <form method="post" action="/settings/nav">
+    <div class="section-title">
+      <h3>導覽列</h3>
+      <span class="small muted">想放幾個都可以；手機底部超過 5 個時，其餘收進「⋯ 更多」</span>
+    </div>
+    {% if nav_error %}<div class="alert alert-error" style="margin-bottom:8px">{{ nav_error }}</div>{% endif %}
+    {% macro nav_option(item, child=False) %}
+      <li class="{{ 'nav-child' if child }}">
+        <label class="list-row" for="nav-{{ item.key }}">
+          {% if child %}<span class="tree-line" aria-hidden="true"></span>{% endif %}
+          <span class="icon {{ 'sm' if child }}">{{ item.icon }}</span>
+          <span class="list-main">
+            <div class="list-title">{{ item.label }}</div>
+            <div class="list-sub">{{ item.desc }}</div>
+          </span>
+          <input type="checkbox" class="switch" id="nav-{{ item.key }}" name="items" value="{{ item.key }}"
+                 {% if item.key in chosen %}checked{% endif %}>
+        </label>
+      </li>
+    {% endmacro %}
+    <ul class="card list" id="nav-options">
+      {% for top, children in nav_tree %}
+        {{ nav_option(top) }}
+        {% for child in children %}{{ nav_option(child, True) }}{% endfor %}
+      {% endfor %}
+    </ul>
+    <div style="margin-top:12px">
+      <button class="btn btn-primary btn-block" type="submit">儲存導覽列</button>
+    </div>
+  </form>
+
+  {# ---------------- 帳號 ---------------- #}
+  <div>
+    <div class="section-title"><h3>帳號</h3><span class="small muted">{{ user.username }}</span></div>
+    <details class="card card-pad" {% if pw_error %}open{% endif %}>
+      <summary style="cursor:pointer;font-weight:600">變更密碼</summary>
+      <form method="post" action="/settings/password" style="margin-top:14px">
+        {% if pw_error %}<div class="alert alert-error" style="margin-bottom:12px">{{ pw_error }}</div>{% endif %}
+        <label class="field">
+          <span class="label">目前的密碼</span>
+          <input class="input" type="password" name="current" autocomplete="current-password" required>
+        </label>
+        <label class="field">
+          <span class="label">新密碼（至少 8 個字元）</span>
+          <input class="input" type="password" name="new" autocomplete="new-password" minlength="8" required>
+        </label>
+        <label class="field">
+          <span class="label">再輸入一次新密碼</span>
+          <input class="input" type="password" name="confirm" autocomplete="new-password" minlength="8" required>
+        </label>
+        <div style="margin-top:16px"><button class="btn btn-primary btn-block" type="submit">更新密碼</button></div>
+      </form>
+    </details>
+    <form method="post" action="/logout" style="margin-top:12px">
+      <button class="btn btn-block btn-danger" type="submit">登出</button>
+    </form>
+  </div>
+</div>
+
+<script>
+  // 超過上限時，把還沒勾的選項鎖起來
+  (() => {
+    const max = {{ max_nav }};
+    const boxes = [...document.querySelectorAll("#nav-options input[type=checkbox]")];
+    const sync = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      boxes.forEach((b) => (b.disabled = !b.checked && n >= max));
+    };
+    boxes.forEach((b) => b.addEventListener("change", sync));
+    sync();
+  })();
+</script>
+{% endblock %}

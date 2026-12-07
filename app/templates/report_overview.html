@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}財務總覽 · 記帳本{% endblock %}
+{% block main_class %}wide{% endblock %}
+
+{# 甜甜圈：左邊圖、右邊圖例（可展開明細） #}
+{% macro donut(d, center_label, kind) %}
+  {% if not d.slices %}
+    <p class="muted small" style="margin:20px 0;text-align:center">{{ "沒有負債 🎉" if kind == "liab" else "還沒有資料" }}</p>
+  {% else %}
+  <div class="donut-wrap">
+    <svg class="donut" viewBox="0 0 200 200" role="img" aria-label="{{ center_label }}結構">
+      {% for s in d.slices %}
+      <path d="{{ s.path }}" class="c{{ s.color }}" data-i="{{ loop.index0 }}"
+            data-tip="<b>{{ s.label }}</b><div class='row'><span>{{ s.value|money }}</span><span>{{ '%.1f'|format(s.share * 100) }}%</span></div>"></path>
+      {% endfor %}
+      <text x="100" y="94" text-anchor="middle" class="center-k">{{ center_label }}</text>
+      <text x="100" y="118" text-anchor="middle" class="center-v">{{ d.total|wan }}</text>
+    </svg>
+    <ul class="ov-legend">
+      {% for s in d.slices %}
+      <li>
+        <span class="sw c{{ s.color }}"></span>
+        <span class="nm">{{ s.label }}</span>
+        <span class="amt">{{ s.value|money }}</span>
+        <span class="pc">{{ '%.1f'|format(s.share * 100) }}%</span>
+        {% set detail = s.detail|selectattr(1)|list %}
+        {% if detail|length > 1 or (detail and detail[0][0] != s.label) %}
+        <details>
+          <summary>明細 ›</summary>
+          {% for name, v in detail|sort(attribute=1, reverse=true) %}<div><span>{{ name }}</span><span>{{ v|money }}</span></div>{% endfor %}
+        </details>
+        {% endif %}
+      </li>
+      {% endfor %}
+      {% for name, v in d.negatives %}
+      <li class="neg" title="負數沒辦法畫在圓餅圖裡，但有算進合計">
+        <span></span><span class="nm">{{ name }}（負數）</span><span class="amt">{{ v|money }}</span><span class="pc"></span>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+{% endmacro %}
+
+{% block content %}
+{% set active = "overview" %}
+<div class="stack">
+  {% include "partials/report_tabs.html" %}
+
+  <div class="card stats ov-stats">
+    <div><div class="k">淨值</div><div class="v {{ 'expense' if ov.net_worth < 0 }}">{{ ov.net_worth|money }}</div></div>
+    <div><div class="k">總資產</div><div class="v income">{{ ov.total_assets|money }}</div></div>
+    <div><div class="k">總負債</div><div class="v expense">{{ ov.total_liabilities|money }}</div></div>
+    <div><div class="k">負債比率</div><div class="v">{{ '%.1f'|format(ov.total_liabilities / ov.total_assets * 100) ~ "%" if ov.total_assets else "–" }}</div></div>
+  </div>
+
+  <div class="ov-grid">
+    <div class="card ov-card">
+      <h3>資產結構 <a href="/reports/balance">資產負債表 ›</a></h3>
+      {{ donut(ov.assets, "總資產", "asset") }}
+    </div>
+    <div class="card ov-card">
+      <h3>負債結構 <a href="/loans">貸款 ›</a></h3>
+      {{ donut(ov.liabilities, "總負債", "liab") }}
+    </div>
+  </div>
+
+  <div class="card ov-card">
+    <h3>
+      資產變化
+      <span class="range-tabs">
+        {% for n, label in [(12, "1 年"), (36, "3 年"), (60, "5 年")] %}
+        <a href="/reports/overview?months={{ n }}" class="{{ 'active' if ov.months == n }}">{{ label }}</a>
+        {% endfor %}
+      </span>
+    </h3>
+    {% if ov.net_change is not none %}
+    <p class="small muted" style="margin:-4px 0 8px">
+      淨值 {{ "增加" if ov.net_change >= 0 else "減少" }}
+      <b class="{{ 'income' if ov.net_change >= 0 else 'expense' }}">{{ ov.net_change|abs|money }}</b>
+      （{{ ov.trend.months[0].label }} 到 {{ ov.trend.months[-1].label }}）
+    </p>
+    {% endif %}
+    {% set t = ov.trend %}
+    {% if not t %}
+    <p class="muted small" style="margin:20px 0;text-align:center">還沒有資料</p>
+    {% else %}
+    <svg class="trend" viewBox="0 0 {{ t.width }} {{ t.height }}" role="img" aria-label="各月資產、負債與淨值">
+      <g class="grid">
+        {% for y, label in t.ticks %}
+        <line x1="64" x2="{{ t.width - 12 }}" y1="{{ y }}" y2="{{ y }}" class="{{ 'zero' if (y - t.zero_y)|abs < 0.5 }}"></line>
+        <text x="58" y="{{ y + 4 }}" text-anchor="end">{{ label }}</text>
+        {% endfor %}
+      </g>
+      {% for m in t.months %}
+        {% for s in m.segs %}
+        <rect x="{{ s.x }}" y="{{ s.y }}" width="{{ s.w }}" height="{{ [s.h - 1, 0.5]|max }}" rx="2" class="c{{ s.color }}"></rect>
+        {% endfor %}
+        {% if loop.index0 % t.show_every == 0 or loop.last %}
+        <text class="xl" x="{{ m.x + m.w / 2 }}" y="{{ t.height - 8 }}" text-anchor="middle">{{ m.short }}</text>
+        {% endif %}
+      {% endfor %}
+      <path class="net" d="{{ t.net_path }}"></path>
+      {% if t.months|length <= 36 %}
+      {% for m in t.months %}<circle class="net-dot" cx="{{ m.x + m.w / 2 }}" cy="{{ m.net_y }}" r="3.5"></circle>{% endfor %}
+      {% endif %}
+      {# 滑過整個月份的範圍就顯示提示 #}
+      {% set slot = (t.width - 76) / t.months|length %}
+      {% for m in t.months %}
+      <rect class="hit" x="{{ m.x + m.w / 2 - slot / 2 }}" y="0" width="{{ slot }}" height="{{ t.height - 24 }}"
+            data-tip="<b>{{ m.label }} 月底</b>{% for s in m.segs|reverse if s.color >= 0 %}<div class='row'><span><i class='sw c{{ s.color }}'></i>{{ s.label }}</span><span>{{ s.value|money }}</span></div>{% endfor %}<div class='row'><span>資產合計</span><span>{{ m.assets|money }}</span></div>{% if m.liabilities %}<div class='row'><span><i class='sw c-1'></i>負債</span><span>−{{ m.liabilities|money }}</span></div>{% endif %}<div class='row'><b>淨值</b><b>{{ m.net|money }}</b></div>"></rect>
+      {% endfor %}
+    </svg>
+    <div class="trend-legend">
+      {% for g, c in t.legend %}<span><i class="sw c{{ c }}"></i>{{ g }}</span>{% endfor %}
+      <span><i class="sw c-1"></i>負債（往下）</span>
+      <span><i class="ln"></i>淨值</span>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="card ov-card">
+    <h3>{{ ov.expense_month[1] }} 月支出結構 <a href="/reports/monthly">月現金流量 ›</a></h3>
+    {{ donut(ov.expense, "本月支出", "expense") }}
+  </div>
+</div>
+
+<div class="chart-tip" id="chart-tip"></div>
+<script>
+  (() => {
+    const tip = document.getElementById("chart-tip");
+    let pinned = null;
+    const show = (el, x, y) => {
+      tip.innerHTML = el.dataset.tip;
+      tip.style.display = "block";
+      const w = tip.offsetWidth, h = tip.offsetHeight;
+      tip.style.left = Math.min(Math.max(8, x + 14), innerWidth - w - 8) + "px";
+      tip.style.top = (y + h + 20 > innerHeight ? y - h - 14 : y + 14) + "px";
+      document.querySelectorAll("[data-tip].on").forEach((e) => e.classList.remove("on"));
+      el.classList.add("on");
+    };
+    const hide = () => {
+      tip.style.display = "none";
+      document.querySelectorAll("[data-tip].on").forEach((e) => e.classList.remove("on"));
+    };
+    document.querySelectorAll("[data-tip]").forEach((el) => {
+      el.addEventListener("mousemove", (e) => !pinned && show(el, e.clientX, e.clientY));
+      el.addEventListener("mouseleave", () => !pinned && hide());
+      // 手機：點一下顯示，再點別處收起
+      el.addEventListener("click", (e) => { e.stopPropagation(); pinned = el; show(el, e.clientX, e.clientY); });
+    });
+    document.addEventListener("click", () => { pinned = null; hide(); });
+    addEventListener("scroll", () => { pinned = null; hide(); }, { passive: true });
+  })();
+</script>
+{% endblock %}

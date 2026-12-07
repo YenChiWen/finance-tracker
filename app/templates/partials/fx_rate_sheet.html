@@ -1,0 +1,18 @@
+<div class="sheet-head">
+  <h2>更新 {{ currency }} 匯率</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+<form class="sheet-body" method="post" action="/fx/rate" hx-post="/fx/rate" hx-target="#sheet-content">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <input type="hidden" name="currency" value="{{ currency }}">
+  <label class="field">
+    <span class="label">1 {{ currency }}（{{ name }}）= ? 新台幣</span>
+    <input class="input" name="rate" value="{{ current }}" inputmode="decimal" required autocomplete="off" autofocus>
+    <div class="hint">用來估算外幣現值和未實現損益；可以填銀行的即期買入價。</div>
+  </label>
+  <label class="field">
+    <span class="label">日期</span>
+    <input class="input" type="date" name="date" value="{{ today.isoformat() }}" required>
+  </label>
+  <button type="submit" class="btn btn-primary btn-block">更新</button>
+</form>

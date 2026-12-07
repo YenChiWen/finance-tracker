@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}貸款 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="row">
+    <h1>貸款</h1>
+    <div class="spacer"></div>
+    <a class="btn btn-sm" href="/loans/new?kind=personal&direction=lend" hx-get="/loans/new?kind=personal&direction=lend" hx-target="#sheet-content">🤝 借出</a>
+    <a class="btn btn-primary btn-sm" href="/loans/new" hx-get="/loans/new" hx-target="#sheet-content">＋ 新增貸款</a>
+  </div>
+
+  <div class="card stats" style="grid-template-columns:repeat(2,1fr)">
+    <div><div class="k">借款餘額</div><div class="v expense">{{ fmt_int(ov.debt) }}</div></div>
+    <div><div class="k">每月應繳（估）</div><div class="v">{{ fmt_int(ov.monthly) }}</div></div>
+    <div style="border-left:0;border-top:1px solid var(--border)"><div class="k">今年已付利息</div><div class="v expense">{{ fmt_int(ov.year_interest) }}</div></div>
+    <div style="border-top:1px solid var(--border)"><div class="k">今年已還本金</div><div class="v">{{ fmt_int(ov.year_principal) }}</div></div>
+  </div>
+  <p class="small muted" style="margin-top:-4px">還本金是還債，不算支出；利息和手續費才算支出，會出現在現金流量表的「貸款利息」。</p>
+
+  <div>
+    <div class="section-title"><h3>我借的錢</h3></div>
+    {% if ov.borrow %}
+    <ul class="card list">{% for st in ov.borrow %}{% include "partials/loan_row.html" %}{% endfor %}</ul>
+    {% else %}
+    <div class="card empty">
+      <div class="big">🏛️</div>
+      <p>房貸、信貸、跟親友借的錢都記在這裡；每期繳款時本金和利息會自動算好。</p>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if ov.lend %}
+  <div>
+    <div class="section-title"><h3>借給別人的錢</h3><span class="small muted">還沒收回 {{ fmt_int(ov.receivable) }}</span></div>
+    <ul class="card list">{% for st in ov.lend %}{% include "partials/loan_row.html" %}{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  {% if ov.closed %}
+  <details>
+    <summary class="small muted" style="cursor:pointer">已還清（{{ ov.closed|length }}）</summary>
+    <ul class="card list" style="margin-top:8px">{% for st in ov.closed %}{% include "partials/loan_row.html" %}{% endfor %}</ul>
+  </details>
+  {% endif %}
+</div>
+{% endblock %}

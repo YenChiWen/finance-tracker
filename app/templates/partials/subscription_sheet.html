@@ -1,0 +1,109 @@
+<div class="sheet-head">
+  <h2>{{ "編輯申購" if sub else "新增申購" }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+{% set action = "/stocks/subscriptions/" ~ sub.id if sub else "/stocks/subscriptions" %}
+<form class="sheet-body sub-form" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#sheet-content"
+      data-names='{{ names_json }}'>
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <div class="grid2">
+    <label class="field">
+      <span class="label">股票代號</span>
+      <input class="input" name="symbol" value="{{ form.symbol }}" placeholder="例如 6770" autocomplete="off">
+    </label>
+    <label class="field">
+      <span class="label">名稱</span>
+      <input class="input" name="name" value="{{ form.name }}" autocomplete="off">
+    </label>
+  </div>
+  <div class="grid2">
+    <label class="field">
+      <span class="label">承銷價</span>
+      <input class="input" name="price" value="{{ form.price }}" inputmode="decimal" autocomplete="off">
+    </label>
+    <label class="field">
+      <span class="label">股數</span>
+      <input class="input" name="shares" value="{{ form.shares }}" inputmode="numeric" autocomplete="off">
+    </label>
+  </div>
+  <div class="grid2">
+    <label class="field">
+      <span class="label">扣款金額</span>
+      <input class="input" name="deducted" value="{{ form.deducted }}" inputmode="numeric" placeholder="自動計算" autocomplete="off">
+    </label>
+    <label class="field">
+      <span class="label">扣款日期</span>
+      <input class="input" type="date" name="date" value="{{ form.date }}" required>
+    </label>
+  </div>
+  <p class="hint" data-sub-hint>扣款＝承銷價 × 股數 ＋ 手續費 20 ＋ 中籤工本費 50；未中籤會退回扣款減 20。</p>
+  <div class="field">
+    <span class="label">扣款帳戶</span>
+    <div class="chips scroll">
+      {% for a in accounts %}
+      <input type="radio" name="account_id" id="sub-acc-{{ a.id }}" value="{{ a.id }}" {% if form.account_id == a.id %}checked{% endif %}>
+      <label class="chip" for="sub-acc-{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="field">
+    <span class="label">結果</span>
+    <div class="chips">
+      {% for key, label in results.items() %}
+      <input type="radio" name="result" id="sub-res-{{ key }}" value="{{ key }}" {% if form.result == key %}checked{% endif %}
+             onchange="this.form.querySelector('[data-refund]').classList.toggle('hidden', this.value !== 'lost')">
+      <label class="chip" for="sub-res-{{ key }}">{{ label }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="grid2 {{ '' if form.result == 'lost' else 'hidden' }}" data-refund>
+    <label class="field">
+      <span class="label">退款日期</span>
+      <input class="input" type="date" name="refund_date" value="{{ form.refund_date }}">
+    </label>
+    <label class="field">
+      <span class="label">退款金額</span>
+      <input class="input" name="refund" value="{{ form.refund }}" inputmode="numeric" placeholder="扣款 − 20" autocomplete="off">
+    </label>
+  </div>
+  <p class="hint">中籤時會自動記一筆買進（成本＝扣款金額，含手續費 20 和工本費 50）。</p>
+  <details class="field">
+    <summary class="small muted">更多</summary>
+    <div class="grid2" style="margin-top:8px">
+      <label class="field">
+        <span class="label">檔數（舊資料合併時）</span>
+        <input class="input" name="count" value="{{ form.count }}" inputmode="numeric">
+      </label>
+      <label class="field">
+        <span class="label">備註</span>
+        <input class="input" name="note" value="{{ form.note }}" autocomplete="off">
+      </label>
+    </div>
+  </details>
+  <button class="btn btn-primary btn-block" type="submit">{{ "儲存" if sub else "記下" }}</button>
+</form>
+{% if sub %}
+<form method="post" action="/stocks/subscriptions/{{ sub.id }}/delete" hx-post="/stocks/subscriptions/{{ sub.id }}/delete"
+      hx-confirm="刪除這筆申購？{{ '（連同中籤的那筆買進）' if sub.trade_id }}" style="padding:0 16px 16px">
+  <button class="btn btn-block btn-danger" type="submit">刪除</button>
+</form>
+{% endif %}
+<script>
+  (() => {
+    const form = document.querySelector("form.sub-form");
+    if (!form) return;
+    const names = JSON.parse(form.dataset.names || "{}");
+    const q = (n) => form.querySelector(`[name=${n}]`);
+    const calc = () => {
+      const p = parseFloat(q("price").value), n = parseInt(q("shares").value, 10);
+      if (p && n) q("deducted").placeholder = `自動 ${(Math.round(p * n) + 70).toLocaleString("en-US")}`;
+    };
+    q("symbol").addEventListener("change", () => {
+      const code = q("symbol").value.trim().toUpperCase();
+      q("symbol").value = code;
+      if (names[code] && !q("name").value) q("name").value = names[code];
+    });
+    form.addEventListener("input", calc);
+    calc();
+  })();
+</script>

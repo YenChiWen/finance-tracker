@@ -1,0 +1,29 @@
+{% from "macros/shortcut_field.html" import input %}
+<div class="sheet-head">
+  <h2>{{ sc.icon }} {{ sc.name }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+<form class="sheet-body" method="post" action="/shortcuts/{{ sc.id }}/run" hx-post="/shortcuts/{{ sc.id }}/run" hx-target="#sheet-content">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <input type="hidden" name="from_sheet" value="1">
+  <label class="field">
+    <span class="label">日期</span>
+    <input class="input" type="date" name="date" value="{{ date }}" required>
+  </label>
+  {% for st in steps %}
+  <div class="sc-step">
+    <div class="sc-step-head">
+      {% if steps|length > 1 %}<span class="sc-step-no">{{ st.i + 1 }}</span>{% endif %}
+      <b>{{ st.action.icon }} {{ st.action.label }}</b>
+    </div>
+    {% if not st.fields %}<p class="small muted" style="margin:0">照設定的內容記下</p>{% endif %}
+    {% for f, value in st.fields %}
+    <label class="field">
+      <span class="label">{{ f.label }}</span>
+      {{ input("a" ~ st.i ~ "_" ~ f.name, f, value, choices) }}
+    </label>
+    {% endfor %}
+  </div>
+  {% endfor %}
+  <button class="btn btn-primary btn-block" type="submit">記下</button>
+</form>

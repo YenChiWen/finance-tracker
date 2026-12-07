@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% set editing = acc is not none %}
+{% block title %}{{ "編輯" if editing else "新增" }}{{ type_label }} · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="row">
+    <a href="{{ '/accounts' if editing else '/accounts/new' }}" class="btn btn-sm btn-ghost">‹ {{ "帳戶" if editing else "換一種" }}</a>
+  </div>
+
+  <div class="row">
+    <span class="icon">{{ type_icon }}</span>
+    <h1>{{ "編輯" if editing else "新增" }}{{ type_label }}</h1>
+  </div>
+
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+  <form class="card card-pad" method="post" action="{{ '/accounts/' ~ acc.id if editing else '/accounts/new' }}">
+    {% if not editing %}<input type="hidden" name="type" value="{{ type.value }}">{% endif %}
+
+    <label class="field">
+      <span class="label">{{ info.name_label }}</span>
+      <input class="input" name="name" value="{{ form.name }}" placeholder="{{ info.name_placeholder }}" required autocomplete="off">
+    </label>
+
+    {% if info.institution_label %}
+    <label class="field">
+      <span class="label">{{ info.institution_label }}（選填）</span>
+      <input class="input" name="institution" value="{{ form.institution }}" placeholder="{{ info.institution_placeholder }}" autocomplete="off">
+    </label>
+    {% endif %}
+
+    {% if can_untrack %}
+    <ul class="card list field" style="box-shadow:none">
+      <li>
+        <label class="list-row" for="untracked">
+          <span class="icon sm">🙈</span>
+          <span class="list-main">
+            <div class="list-title">不追蹤餘額</div>
+            <div class="list-sub">記帳時照樣可以選；提款、儲值就當作花掉，不用對帳</div>
+          </span>
+          <input type="checkbox" class="switch" id="untracked" name="untracked" value="1" {% if form.untracked %}checked{% endif %}
+                 onchange="document.getElementById('balance-field').classList.toggle('hidden', this.checked)">
+        </label>
+      </li>
+    </ul>
+    {% endif %}
+
+    <label class="field {{ 'hidden' if form.untracked }}" id="balance-field">
+      <span class="label">{{ "起始金額（開始記帳那天）" if editing else info.balance_label }}</span>
+      <input class="input" name="balance" value="{{ form.balance }}" inputmode="numeric" placeholder="0" autocomplete="off">
+      {% if editing %}
+      {% set shown = -current_balance if acc.is_liability else current_balance %}
+      <div class="hint">目前{{ "還欠" if acc.is_liability else "是" }} <strong>{{ shown|money }}</strong>，由起始金額加上之後的紀錄算出。{% if acc.is_valued %}要更新市值請用下面的「更新價值」。{% endif %}</div>
+      {% elif info.balance_hint %}<div class="hint">{{ info.balance_hint }}</div>{% endif %}
+    </label>
+
+    {% if info.card %}
+    <div class="grid2">
+      <label class="field">
+        <span class="label">每月幾號結帳</span>
+        <input class="input" name="statement_day" value="{{ form.statement_day }}" inputmode="numeric" placeholder="例如 15">
+      </label>
+      <label class="field">
+        <span class="label">每月幾號繳款</span>
+        <input class="input" name="due_day" value="{{ form.due_day }}" inputmode="numeric" placeholder="例如 3">
+      </label>
+    </div>
+    <label class="field">
+      <span class="label">通常從哪個帳戶繳卡費（選填）</span>
+      <select class="input" name="default_payment_account_id">
+        <option value="">不指定</option>
+        {% for a in pay_accounts if not acc or a.id != acc.id %}
+        <option value="{{ a.id }}" {% if form.default_payment_account_id == a.id %}selected{% endif %}>{{ a.icon }} {{ a.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endif %}
+
+    {% if info.purposes %}
+    <div class="field" style="margin-top:16px">
+      <span class="label">這個帳戶也用在</span>
+      <ul class="card list" style="box-shadow:none">
+        <li>
+          <label class="list-row" for="use_fx">
+            <span class="icon sm">💱</span>
+            <span class="list-main">
+              <div class="list-title">外匯</div>
+              <div class="list-sub">換匯時可以選這個帳戶扣款或入帳</div>
+            </span>
+            <input type="checkbox" class="switch" id="use_fx" name="use_fx" value="1" {% if form.use_fx %}checked{% endif %}>
+          </label>
+        </li>
+        <li>
+          <label class="list-row" for="use_stock">
+            <span class="icon sm">📈</span>
+            <span class="list-main">
+              <div class="list-title">股票（交割帳戶）</div>
+              <div class="list-sub">買賣股票時從這個帳戶扣款、入帳</div>
+            </span>
+            <input type="checkbox" class="switch" id="use_stock" name="use_stock" value="1" {% if form.use_stock %}checked{% endif %}
+                   onchange="document.getElementById('stock-fees').classList.toggle('hidden', !this.checked)">
+          </label>
+          <div id="stock-fees" class="grid2 {{ '' if form.use_stock else 'hidden' }}" style="padding:0 16px 14px">
+            <label class="field">
+              <span class="label">手續費折數</span>
+              <input class="input" name="stock_fee_discount" value="{{ form.stock_fee_discount }}" inputmode="decimal" placeholder="例如 0.6 或 6 折">
+            </label>
+            <label class="field">
+              <span class="label">最低手續費</span>
+              <input class="input" name="stock_min_fee" value="{{ form.stock_min_fee }}" inputmode="numeric">
+            </label>
+            <label class="field">
+              <span class="label">定期定額手續費（選填）</span>
+              <input class="input" name="stock_fixed_fee" value="{{ form.stock_fixed_fee }}" inputmode="numeric" placeholder="例如 1">
+            </label>
+          </div>
+        </li>
+        <li>
+          <label class="list-row" for="managed">
+            <span class="icon sm">🤝</span>
+            <span class="list-main">
+              <div class="list-title">代管（幫別人操作）</div>
+              <div class="list-sub">照樣記錄買賣，但這個帳戶和它的股票不算進你的資產、淨值與收支</div>
+            </span>
+            <input type="checkbox" class="switch" id="managed" name="managed" value="1" {% if form.managed %}checked{% endif %}>
+          </label>
+        </li>
+      </ul>
+    </div>
+    {% endif %}
+
+    <details class="field" style="margin-top:16px">
+      <summary class="small muted" style="cursor:pointer">更多設定</summary>
+      <label class="field" style="margin-top:12px">
+        <span class="label">上面的金額是哪一天的</span>
+        <input class="input" type="date" name="opening_date" value="{{ form.opening_date }}">
+        <div class="hint">之後的收支會從這個金額開始累計。一般用今天就好。</div>
+      </label>
+      <label class="field">
+        <span class="label">備註</span>
+        <input class="input" name="note" value="{{ form.note }}" autocomplete="off">
+      </label>
+    </details>
+
+    <div style="margin-top:20px">
+      <button class="btn btn-primary btn-block" type="submit">{{ "儲存" if editing else "新增" }}</button>
+    </div>
+  </form>
+
+  {% if editing and acc.is_valued %}
+  <form class="card card-pad" method="post" action="/accounts/{{ acc.id }}/revalue">
+    <h2>更新目前價值</h2>
+    <p class="small muted" style="margin:6px 0 14px">
+      目前記錄的價值是 <strong>{{ current_balance|money }}</strong>。輸入最新的市值或估價，
+      系統會記一筆「價值調整」補上差額。價值調整只影響資產負債表，不算收入或支出。
+    </p>
+    <div class="grid2">
+      <label class="field">
+        <span class="label">最新價值</span>
+        <input class="input" name="value" inputmode="numeric" placeholder="{{ current_balance }}" required autocomplete="off">
+      </label>
+      <label class="field">
+        <span class="label">日期</span>
+        <input class="input" type="date" name="date" value="{{ today.isoformat() }}" required>
+      </label>
+    </div>
+    <label class="field">
+      <span class="label">備註（選填）</span>
+      <input class="input" name="note" placeholder="例如：11 月底收盤價" autocomplete="off">
+    </label>
+    <div style="margin-top:16px"><button class="btn btn-primary btn-block" type="submit">更新價值</button></div>
+  </form>
+  {% endif %}
+
+  {% if editing %}
+  <div class="card card-pad stack">
+    <a class="btn btn-block" href="/accounts/{{ acc.id }}/statement">查看這個帳戶的明細</a>
+    <form method="post" action="/accounts/{{ acc.id }}/toggle">
+      <button class="btn btn-block" type="submit">{{ "停用這個帳戶" if acc.is_active else "重新啟用" }}</button>
+    </form>
+    {% if tx_count == 0 %}
+    <form method="post" action="/accounts/{{ acc.id }}/delete" onsubmit="return confirm('確定要刪除「{{ acc.name }}」嗎？');">
+      <button class="btn btn-block btn-danger" type="submit">刪除</button>
+    </form>
+    {% else %}
+    <p class="hint">這個帳戶有 {{ tx_count }} 筆紀錄，所以不能刪除。不再使用的話可以停用，舊紀錄會保留。</p>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

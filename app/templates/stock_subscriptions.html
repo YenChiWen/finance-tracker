@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}股票申購 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <a class="small back-link" href="/stocks">‹ 股票</a>
+  <div class="row">
+    <h1>股票申購</h1>
+    <div class="spacer"></div>
+    {% if has_accounts %}
+    <a class="btn btn-primary btn-sm" href="/stocks/subscriptions/new" hx-get="/stocks/subscriptions/new" hx-target="#sheet-content">＋ 申購</a>
+    {% endif %}
+  </div>
+
+  {% if years|length > 1 %}
+  <nav class="tabs tabs-scroll" aria-label="年份">
+    {% for y in years %}<a href="?year={{ y }}" class="{{ 'active' if y == year }}">{{ y }}</a>{% endfor %}
+  </nav>
+  {% endif %}
+
+  <div class="card stats">
+    <div><div class="k">申購</div><div class="v">{{ stat.count if stat else 0 }} 檔</div></div>
+    <div><div class="k">中籤</div><div class="v income">{{ stat.won if stat else 0 }} 檔</div></div>
+    <div><div class="k">未中籤手續費</div><div class="v expense">{{ fmt_int(stat.fees if stat else 0) }}</div></div>
+  </div>
+  {% if stat and stat.pending %}<p class="small muted" style="margin:-4px 0 0">還有 {{ stat.pending }} 檔等待抽籤。</p>{% endif %}
+  <p class="small muted" style="margin:-4px 0 0">申購手續費算投資成本，不列在生活支出；中籤的股票會自動記一筆買進。</p>
+
+  {% if by_month %}
+  {% for m, items in by_month %}
+  <div>
+    <div class="section-title"><h3>{{ m }} 月</h3></div>
+    <ul class="card list">
+      {% for s in items %}
+      {% set url = "/stocks/subscriptions/" ~ s.id ~ "/edit" %}
+      <li>
+        <a class="list-row" href="{{ url }}" hx-get="{{ url }}" hx-target="#sheet-content">
+          <span class="icon sm">{{ "🎉" if s.result == "won" else ("⏳" if s.result == "pending" else "🎫") }}</span>
+          <span class="list-main">
+            <div class="list-title">{{ (s.symbol ~ " " ~ s.name).strip() or (s.count ~ " 檔（舊資料合併）") }}{% if s.count > 1 and s.symbol %} 等 {{ s.count }} 檔{% endif %}</div>
+            <div class="list-sub">{{ s.date.month }}/{{ s.date.day }} 扣 {{ fmt_int(s.deducted) }} · {{ s.account.name }}{% if s.refund_date %} · {{ s.refund_date.month }}/{{ s.refund_date.day }} 退 {{ fmt_int(s.refund) }}{% endif %}</div>
+          </span>
+          <span class="list-amount">
+            <span class="{{ 'income' if s.result == 'won' else ('muted' if s.result == 'pending' else 'expense') }}">{{ labels[s.result] }}</span>
+            {% if s.fee %}<span class="small muted">手續費 {{ s.fee }}</span>{% endif %}
+          </span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+  {% else %}
+  <div class="card empty small">{{ year }} 年沒有申購紀錄</div>
+  {% endif %}
+
+  {% if stats|length > 1 %}
+  <div>
+    <div class="section-title"><h3>每年統計</h3></div>
+    <div class="card table-wrap">
+      <table class="report">
+        <thead><tr><th>年</th><th class="num">申購</th><th class="num">中籤</th><th class="num">中籤率</th><th class="num">手續費</th></tr></thead>
+        <tbody>
+          {% for s in stats %}
+          <tr>
+            <td><a href="?year={{ s.year }}">{{ s.year }}</a></td>
+            <td class="num">{{ s.count }}</td>
+            <td class="num">{{ s.won }}</td>
+            <td class="num">{{ "%.1f%%"|format(s.won / s.count * 100) if s.count else "–" }}</td>
+            <td class="num">{{ fmt_int(s.fees) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

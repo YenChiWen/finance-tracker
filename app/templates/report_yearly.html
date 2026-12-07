@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}{{ report.year }} 年現金流量表 · 記帳本{% endblock %}
+{% block main_class %}wide{% endblock %}
+
+{% macro row(r, cls="", total=None) %}
+<tr class="{{ cls }}">
+  <td><span class="lbl">{% if r.icon %}<span>{{ r.icon }}</span>{% endif %}{{ r.label }}</span></td>
+  {% for v in r.months %}<td class="{{ 'dim' if not v }} {{ 'expense' if v < 0 }}">{{ v|money if v else "–" }}</td>{% endfor %}
+  <td><strong>{{ r.total|money }}</strong></td>
+  <td class="dim">{% if total %}{{ (r.total / total * 100)|round(0)|int }}%{% endif %}</td>
+</tr>
+{% endmacro %}
+
+{% block content %}
+{% set peak = [report.income_total.months|max, report.expense_total.months|max, 1]|max %}
+{% set year = report.year %}{% set month = none %}{% set active = "yearly" %}
+<div class="stack">
+  {% include "partials/report_tabs.html" %}
+
+  <div class="month-switch">
+    <a href="/reports/yearly?year={{ report.year - 1 }}" aria-label="前一年">‹</a>
+    <span class="label">{{ report.year }} 年現金流量表</span>
+    <a href="/reports/yearly?year={{ report.year + 1 }}" aria-label="下一年">›</a>
+  </div>
+  <p class="small" style="margin:-4px 0 0;text-align:right"><a href="/reports/export.xlsx?year={{ report.year }}" download>⬇️ 匯出 Excel（現金流量表＋資產負債表）</a></p>
+
+  <div class="card stats">
+    <div><div class="k">全年收入（流入）</div><div class="v income">{{ report.income_total.total|money }}</div></div>
+    <div><div class="k">全年支出（流出）</div><div class="v expense">{{ report.expense_total.total|money }}</div></div>
+    <div><div class="k">淨現金流</div><div class="v {{ 'expense' if report.net.total < 0 }}">{{ report.net.total|money }}</div></div>
+  </div>
+
+  <div class="card table-wrap">
+    <table class="report">
+      <thead>
+        <tr>
+          <th>項目</th>
+          {% for m in range(1, 13) %}<th><a href="/reports/monthly?month={{ report.year }}-{{ '%02d' % m }}">{{ m }}月</a></th>{% endfor %}
+          <th>全年</th><th>%</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="band income"><td colspan="15">現金流入（收入）</td></tr>
+        {% for r in report.income_rows %}{{ row(r, "in", report.income_total.total) }}{% endfor %}
+        {{ row(report.income_total, "sum in") }}
+
+        <tr class="band expense"><td colspan="15">現金流出（支出）</td></tr>
+        {% for r in report.expense_rows %}{{ row(r, "out", report.expense_total.total) }}{% endfor %}
+        {{ row(report.expense_total, "sum out") }}
+
+        <tr class="band net"><td colspan="15">結算</td></tr>
+        {{ row(report.net, "eq big") }}
+
+        <tr class="band"><td colspan="15">財務與投資活動（不算收支，但錢有進出帳戶）</td></tr>
+        {% for r in act.rows %}{{ row(r, "act") }}{% endfor %}
+        {{ row(act.total, "sum") }}
+        {{ row(act.cash_change, "eq big") }}
+      </tbody>
+    </table>
+  </div>
+
+  {# 每月收支長條圖 #}
+  <div class="card card-pad">
+    <div style="display:grid;grid-template-columns:repeat(12,1fr);gap:6px;align-items:end;height:150px">
+      {% for m in range(12) %}
+      {% set inc = report.income_total.months[m] %}{% set exp = report.expense_total.months[m] %}
+      <a href="/reports/monthly?month={{ report.year }}-{{ '%02d' % (m + 1) }}"
+         title="{{ m + 1 }} 月：收入 {{ inc|money }}，支出 {{ exp|money }}"
+         style="display:flex;gap:3px;align-items:flex-end;height:100%;justify-content:center">
+        <span style="width:38%;height:{{ inc / peak * 100 }}%;background:var(--income);border-radius:3px 3px 0 0;min-height:{{ 2 if inc else 0 }}px"></span>
+        <span style="width:38%;height:{{ exp / peak * 100 }}%;background:var(--expense);border-radius:3px 3px 0 0;min-height:{{ 2 if exp else 0 }}px"></span>
+      </a>
+      {% endfor %}
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(12,1fr);gap:6px;text-align:center;margin-top:6px" class="small muted">
+      {% for m in range(1, 13) %}<span>{{ m }}月</span>{% endfor %}
+    </div>
+    <div class="legend" style="justify-content:center;margin-top:8px">
+      <span><i style="background:var(--income)"></i>收入</span>
+      <span><i style="background:var(--expense)"></i>支出</span>
+    </div>
+  </div>
+  <p class="small muted">收支只算真正花掉或賺到的錢；還本金、買賣股票、換匯、買房這些是資產負債之間的移動，列在「財務與投資活動」。收支淨額＋活動合計＝帳戶現金（現金、銀行、電子支付，減信用卡欠款）的實際增減。繳卡費、提款這類自己帳戶之間的轉帳不影響合計。</p>
+</div>
+{% endblock %}

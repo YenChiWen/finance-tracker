@@ -1,0 +1,325 @@
+// ---------------------------------------------------------------- 彈出視窗
+const sheet = () => document.getElementById("sheet");
+
+// 舊版 Safari（iOS 15.4 以前）不支援 <dialog>.showModal()，改用 CSS 疊在畫面上
+function openSheet() {
+  const d = sheet();
+  if (!d || d.open) return;
+  if (typeof d.showModal === "function") d.showModal();
+  else {
+    d.setAttribute("open", "");
+    d.classList.add("sheet-fallback");
+    document.body.classList.add("sheet-fallback-open");
+  }
+}
+function closeSheet() {
+  const d = sheet();
+  if (d && d.open) {
+    if (typeof d.close === "function") d.close();
+    else d.removeAttribute("open");
+    d.classList.remove("sheet-fallback");
+    document.body.classList.remove("sheet-fallback-open");
+  } else if (document.body.dataset.page === "sheet") {
+    // 沒有彈出視窗時（整頁的記帳表單），關閉就是回上一頁
+    history.length > 1 ? history.back() : (location.href = "/transactions");
+  }
+}
+
+// 點背景關閉
+document.addEventListener("click", (e) => {
+  const d = sheet();
+  if (d && e.target === d) closeSheet();
+});
+
+// 伺服器回應帶 HX-Trigger: closeSheet 時關閉
+document.addEventListener("closeSheet", closeSheet);
+
+// 視窗裡改了資料但視窗沒關（例如質押加一筆還款）：關掉視窗時刷新背後的頁面
+let dataChanged = false;
+document.addEventListener("dataChanged", () => (dataChanged = true));
+document.addEventListener("DOMContentLoaded", () => {
+  sheet()?.addEventListener("close", () => {
+    if (dataChanged) location.reload();
+  });
+});
+const _closeSheet = closeSheet;
+closeSheet = function () {
+  _closeSheet();
+  if (dataChanged && !sheet()?.open) location.reload();
+};
+
+// 載入表單到彈出視窗後打開
+document.addEventListener("htmx:afterSwap", (e) => {
+  const t = e.detail.target;
+  if (t.id === "sheet-content") {
+    if (t.innerText.trim()) openSheet();
+    else closeSheet();
+  }
+  setupForms(e.detail.target);
+  setupFxForms(e.detail.target);
+  setupStockForms(e.detail.target);
+});
+
+// ---------------------------------------------------------------- 記帳表單
+function setupForms(root) {
+  root.querySelectorAll("form.tx-form").forEach((form) => {
+    const sync = () => {
+      const type = form.querySelector("input[name=type]:checked")?.value || "expense";
+      form.querySelectorAll("[data-for-type]").forEach((el) => {
+        const show = el.dataset.forType.split(" ").includes(type);
+        el.classList.toggle("hidden", !show);
+        el.querySelectorAll("input, select").forEach((i) => (i.disabled = !show));
+      });
+      // 只顯示目前選到的大類底下的小類
+      const picked = form.querySelector(`[data-for-type~="${type}"] input[name=category_id]:checked`);
+      const top = picked?.dataset.top;
+      form.querySelectorAll(`[data-for-type~="${type}"] .subcats`).forEach((box) => {
+        box.classList.toggle("hidden", box.dataset.parent !== top);
+      });
+      const label = form.querySelector("[data-from-label]");
+      if (label) label.textContent = type === "transfer" ? "從哪個帳戶" : type === "income" ? "存入帳戶" : "付款帳戶";
+    };
+    form.addEventListener("change", sync);
+    sync();
+
+    // 日期快捷：今天、昨天；日期剛好是今天或昨天時，對應的按鈕會亮起來
+    const dateInput = form.querySelector("input[name=date]");
+    const pad = (n) => String(n).padStart(2, "0");
+    const isoOffset = (days) => {
+      const d = new Date();
+      d.setDate(d.getDate() - days);
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    };
+    const quick = [...form.querySelectorAll("[data-date-offset]")];
+    const markQuick = () =>
+      quick.forEach((b) => b.classList.toggle("active", dateInput.value === isoOffset(Number(b.dataset.dateOffset))));
+    quick.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        dateInput.value = isoOffset(Number(btn.dataset.dateOffset));
+        markQuick();
+      });
+    });
+    dateInput?.addEventListener("change", markQuick);
+    if (dateInput) markQuick();
+
+    const amount = form.querySelector("input[name=amount]");
+    if (amount && form.dataset.autofocus === "true" && window.matchMedia("(min-width: 760px)").matches) {
+      amount.focus();
+    }
+
+    // 金額算式：輸入 200+121 時顯示「= 321」，存檔時由伺服器計算
+    const result = form.querySelector(".calc-result");
+    const calc = () => {
+      if (!amount || !result) return;
+      const text = amount.value.replace(/,/g, "").replace(/[×xX]/g, "*").replace(/÷/g, "/").replace(/−/g, "-").trim();
+      if (!/[+\-*/]/.test(text.replace(/^-/, "")) || !/^[\d+\-*/().\s]+$/.test(text)) { result.textContent = ""; return; }
+      try {
+        const v = Function(`"use strict";return (${text})`)();
+        result.textContent = Number.isFinite(v) ? "= " + Math.round(v).toLocaleString() : "";
+      } catch { result.textContent = ""; }
+    };
+    amount?.addEventListener("input", calc);
+    form.querySelectorAll(".calc-op").forEach((b) => b.addEventListener("click", () => {
+      amount.value = amount.value.replace(/[+\-*/]\s*$/, "") + b.dataset.op;
+      amount.focus();
+      calc();
+    }));
+    calc();
+
+    // 選分類時，帶出這個分類上次用的帳戶（只在新增時）
+    const catAccounts = form.dataset.catAccounts ? JSON.parse(form.dataset.catAccounts) : null;
+    if (catAccounts) {
+      form.querySelectorAll("input[name=category_id]").forEach((r) => r.addEventListener("change", () => {
+        const acc = catAccounts[r.value] ?? catAccounts[r.dataset.top];
+        const radio = acc && form.querySelector(`input[name=account_id][value="${acc}"]`);
+        if (radio) radio.checked = true;
+      }));
+    }
+  });
+
+  // 圖示選擇：點選後填入輸入框
+  root.querySelectorAll("[data-icon-target]").forEach((box) => {
+    box.addEventListener("change", (e) => {
+      const target = document.getElementById(box.dataset.iconTarget);
+      if (target && e.target.value) target.value = e.target.value;
+    });
+  });
+}
+
+// ---------------------------------------------------------------- 換匯表單
+function setupFxForms(root) {
+  root.querySelectorAll("form.fx-form").forEach((form) => {
+    const $ = (sel) => form.querySelector(sel);
+    const ex = $('[data-fx-kind="exchange"]');
+    const fromCur = ex.querySelector("select[name=from_currency]");
+    const toCur = ex.querySelector("select[name=to_currency]");
+    const fromAmt = ex.querySelector("input[name=from_amount]");
+    const toAmt = ex.querySelector("input[name=to_amount]");
+    const rate = ex.querySelector("input[name=rate]");
+    const num = (el) => parseFloat((el.value || "").replace(/,/g, ""));
+    const round = (v, dp) => String(Math.round(v * 10 ** dp) / 10 ** dp);
+
+    // 匯率的意思：有新台幣時是「1 外幣 = ? 新台幣」；外幣換外幣時是「1 付出幣別 = ? 取得幣別」
+    const twdSide = () => (fromCur.value === "TWD" ? "from" : toCur.value === "TWD" ? "to" : null);
+
+    const sync = () => {
+      const kind = form.querySelector("input[name=kind]:checked")?.value || "exchange";
+      form.querySelectorAll("[data-fx-kind]").forEach((el) => {
+        const show = el.dataset.fxKind === kind;
+        el.classList.toggle("hidden", !show);
+        el.querySelectorAll("input, select").forEach((i) => (i.disabled = !show));
+      });
+      const side = twdSide();
+      const foreign = side === "from" ? toCur.value : fromCur.value;
+      $("[data-rate-label]").textContent = side
+        ? `匯率（1 ${foreign} = ? TWD）`
+        : `匯率（1 ${fromCur.value} = ? ${toCur.value}）`;
+      const accBox = $("[data-twd-only]");
+      accBox.classList.toggle("hidden", !side || kind !== "exchange");
+      accBox.querySelectorAll("input").forEach((i) => (i.disabled = !side || kind !== "exchange"));
+      $("[data-account-label]").textContent = side === "to" ? "入帳帳戶（賣外幣換回的新台幣存到哪裡）" : "扣款帳戶";
+    };
+
+    // 自動計算：填了其中兩個，算出第三個
+    const recalc = (edited) => {
+      const side = twdSide();
+      const r = num(rate), f = num(fromAmt), t = num(toAmt);
+      if (side === "from") {          // 新台幣 → 外幣：付出 = 取得 × 匯率
+        if (edited === fromAmt && f && t) rate.value = round(f / t, 6);
+        else if (r && t) fromAmt.value = round(t * r, 0);
+        else if (r && f) toAmt.value = round(f / r, 2);
+      } else if (side === "to") {     // 外幣 → 新台幣：取得 = 付出 × 匯率
+        if (edited === toAmt && f && t) rate.value = round(t / f, 6);
+        else if (r && f) toAmt.value = round(f * r, 0);
+        else if (r && t) fromAmt.value = round(t / r, 2);
+      } else {                        // 外幣 → 外幣：取得 = 付出 × 匯率
+        if (edited === toAmt && f && t) rate.value = round(t / f, 6);
+        else if (r && f) toAmt.value = round(f * r, 2);
+      }
+    };
+    [fromAmt, toAmt, rate].forEach((el) => el.addEventListener("input", () => recalc(el)));
+    form.addEventListener("change", sync);
+    sync();
+  });
+}
+
+// ---------------------------------------------------------------- 股票表單
+function setupStockForms(root) {
+  root.querySelectorAll("form.stock-form").forEach((form) => {
+    const rules = JSON.parse(form.dataset.feeRules || "{}");
+    const names = JSON.parse(form.dataset.names || "{}");
+    const q = (sel) => form.querySelector(sel);
+    const num = (el) => parseFloat((el?.value || "").replace(/,/g, ""));
+    const fmt = (n) => Math.round(n).toLocaleString("en-US");
+
+    const sync = () => {
+      const kind = form.querySelector("input[name=kind]:checked")?.value || "buy";
+      form.querySelectorAll("[data-stock-kind]").forEach((el) => {
+        const show = el.dataset.stockKind.split(" ").includes(kind);
+        el.classList.toggle("hidden", !show);
+      });
+      // 隱藏區塊裡的欄位不送出（同名的 shares 有兩個）
+      form.querySelectorAll("input, select").forEach((i) => {
+        const box = i.closest("[data-stock-kind]");
+        i.disabled = !!box && box.closest(".hidden") !== null;
+      });
+      preview();
+    };
+
+    // 試算手續費、交易稅與交割金額（欄位留空時才自動填建議值）
+    const preview = () => {
+      const kind = form.querySelector("input[name=kind]:checked")?.value;
+      if (kind !== "buy" && kind !== "sell") return;
+      const shares = num(q('[data-stock-kind~="buy"] input[name=shares]'));
+      const price = num(q("input[name=price]"));
+      const accId = form.querySelector("input[name=account_id]:checked")?.value;
+      const rule = rules[accId] || { discount: "1", min: 20 };
+      const symbol = (q("input[name=symbol]").value || "").toUpperCase();
+      const feeEl = q("input[name=fee]"), taxEl = q("input[name=tax]");
+      // 這個帳戶有定期定額固定手續費時，給一顆按鈕一鍵帶入
+      const fixedBtn = q("[data-fixed-fee]");
+      if (fixedBtn) {
+        const has = rule.fixed !== null && rule.fixed !== undefined && kind === "buy";
+        fixedBtn.classList.toggle("hidden", !has);
+        if (has) {
+          fixedBtn.textContent = `定期定額 ${rule.fixed} 元`;
+          fixedBtn.onclick = () => { feeEl.value = rule.fixed; preview(); };
+        }
+      }
+      if (!shares || !price) { q("[data-total]").textContent = "–"; return; }
+      const gross = shares * price;
+      const fee = Math.max(Math.floor(gross * 0.001425 * parseFloat(rule.discount)), rule.min);
+      const tax = kind === "sell" ? Math.floor(gross * (symbol.startsWith("00") ? 0.001 : 0.003)) : 0;
+      feeEl.placeholder = `建議 ${fee}`;
+      taxEl.placeholder = `建議 ${tax}`;
+      const useFee = feeEl.value === "" ? fee : num(feeEl);
+      const useTax = kind === "sell" ? (taxEl.value === "" ? tax : num(taxEl)) : 0;
+      const total = kind === "buy" ? Math.round(gross) + useFee : Math.round(gross) - useFee - useTax;
+      q("[data-total-label]").textContent = kind === "buy" ? "交割金額（從帳戶扣款）" : "交割金額（存入帳戶）";
+      q("[data-total]").textContent = fmt(total);
+    };
+
+    // 輸入代號時，自動帶出之前用過的名稱
+    q("input[name=symbol]").addEventListener("change", (e) => {
+      const code = e.target.value.trim().toUpperCase();
+      e.target.value = code;
+      if (names[code] && !q("input[name=name]").value) q("input[name=name]").value = names[code];
+      preview();
+    });
+    form.addEventListener("input", preview);
+    form.addEventListener("change", sync);
+    sync();
+  });
+}
+
+// ---------------------------------------------------------------- 拖曳排序
+// <ul data-sortable="網址"> 裡的 <li data-id> 可以按住 .drag-handle 拖曳，放開後把新順序 POST 出去
+function setupSortable(root) {
+  root.querySelectorAll("ul[data-sortable]").forEach((list) => {
+    // 列是 <a> 連結：瀏覽器原生的「拖曳連結」會觸發 pointercancel，把我們的拖曳中斷，所以關掉
+    list.addEventListener("dragstart", (e) => e.preventDefault());
+    list.querySelectorAll(".drag-handle").forEach((handle) => {
+      handle.addEventListener("mousedown", (e) => e.preventDefault());
+      handle.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); });
+      handle.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        const item = handle.closest("li");
+        const before = [...list.children].map((li) => li.dataset.id).join(",");
+        item.classList.add("dragging");
+        const move = (ev) => {
+          const over = [...list.children].find((li) => {
+            if (li === item) return false;
+            const r = li.getBoundingClientRect();
+            return ev.clientY > r.top && ev.clientY < r.bottom;
+          });
+          if (!over) return;
+          const r = over.getBoundingClientRect();
+          list.insertBefore(item, ev.clientY < r.top + r.height / 2 ? over : over.nextSibling);
+        };
+        const up = () => {
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", up);
+          window.removeEventListener("pointercancel", up);
+          item.classList.remove("dragging");
+          const ids = [...list.children].map((li) => li.dataset.id).join(",");
+          if (ids === before) return;
+          fetch(list.dataset.sortable, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ ids }),
+          }).then((res) => { if (!res.ok) location.reload(); });
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+        window.addEventListener("pointercancel", up);
+      });
+    });
+  });
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  setupSortable(document);
+  setupForms(document);
+  setupFxForms(document);
+  setupStockForms(document);
+});

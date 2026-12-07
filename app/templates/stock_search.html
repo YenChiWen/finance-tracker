@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}查詢股票 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <a class="small back-link" href="/stocks{{ vs }}">‹ 股票</a>
+  <h1>查詢股票</h1>
+  {% include "partials/stock_search_box.html" %}
+  {% if hits %}
+  <ul class="card list">
+    {% for h in hits %}
+    <li>
+      <a class="list-row" href="/stocks/symbol/{{ h.symbol }}{{ vs }}">
+        <span class="icon" style="font-size:.72rem;font-weight:800">{{ h.symbol }}</span>
+        <span class="list-main">
+          <div class="list-title">{{ h.name or h.symbol }} <span class="muted small">{{ h.symbol }}</span></div>
+          <div class="list-sub">{{ h.count }} 筆紀錄 · 最近 {{ h.last_date.year }}/{{ h.last_date.month }}/{{ h.last_date.day }}</div>
+        </span>
+        <span class="small {{ '' if h.shares else 'muted' }}">{{ "持有 {:,} 股".format(h.shares) if h.shares else "已出清" }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="card empty small">{{ "找不到「" ~ q ~ "」的交易紀錄" if q else "還沒有任何股票紀錄" }}</div>
+  {% endif %}
+</div>
+{% endblock %}

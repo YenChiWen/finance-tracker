@@ -1,0 +1,56 @@
+{% set editing = cat is not none %}
+{% set action = "/categories/" ~ cat.id if editing else "/categories" %}
+<div class="sheet-head">
+  <h2>
+    {% if editing %}編輯分類
+    {% elif parent %}在「{{ parent.name }}」底下新增
+    {% else %}新增{{ kind_labels[kind] }}分類{% endif %}
+  </h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+
+<form class="sheet-body" hx-post="{{ action }}" hx-target="#sheet-content">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  {% if not editing %}
+  <input type="hidden" name="kind" value="{{ kind }}">
+  <input type="hidden" name="parent_id" value="{{ parent.id if parent else '' }}">
+  {% endif %}
+
+  <div class="row" style="align-items:flex-end">
+    <label class="field" style="width:80px">
+      <span class="label">圖示</span>
+      <input class="input" id="cat-icon" name="icon" value="{{ icon }}" style="text-align:center;font-size:1.3rem" maxlength="4">
+    </label>
+    <label class="field list-main">
+      <span class="label">名稱</span>
+      <input class="input" name="name" value="{{ name }}" required autocomplete="off" placeholder="例如：寵物">
+    </label>
+  </div>
+
+  <div>
+    <span class="label small muted">點一下選圖示，也可以直接輸入任何 emoji</span>
+    <div class="icon-pick chips" data-icon-target="cat-icon" style="margin-top:6px">
+      {% for e in icons %}
+      <input type="radio" name="_icon_pick" id="ic{{ loop.index }}" value="{{ e }}" {% if e == icon %}checked{% endif %}>
+      <label class="chip" for="ic{{ loop.index }}">{{ e }}</label>
+      {% endfor %}
+    </div>
+  </div>
+
+  <button class="btn btn-primary btn-block" type="submit">{{ "儲存" if editing else "新增" }}</button>
+</form>
+
+{% if editing %}
+<div class="sheet-body" style="padding-top:0">
+  <div class="row">
+    <button class="btn list-main" hx-post="/categories/{{ cat.id }}/toggle">
+      {{ "停用" if cat.is_active else "重新啟用" }}
+    </button>
+    <button class="btn btn-danger list-main" hx-get="/categories/{{ cat.id }}/delete" hx-target="#sheet-content">刪除</button>
+  </div>
+  <p class="hint">
+    {% if usage %}有 {{ usage }} 筆紀錄使用這個分類。{% endif %}
+    停用：記帳時不再出現，但舊紀錄保留。刪除：分類會消失，舊紀錄要移到別的分類。
+  </p>
+</div>
+{% endif %}

@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}首頁 · 記帳本{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block content %}
+<div class="stack dash">
+  <div class="row">
+    <h1>{{ d.today.month }} 月 {{ d.today.day }} 日 {{ d.today|weekday }}</h1>
+    <div class="spacer"></div>
+    <a class="btn btn-primary btn-sm" href="/transactions/new" hx-get="/transactions/new" hx-target="#sheet-content">＋ 記一筆</a>
+  </div>
+
+  {# ---------------- 快捷鍵 ---------------- #}
+  <div id="sc-toast"></div>
+  {% if d.shortcuts %}
+  <div class="sc-grid dash-sc">
+    {% for sc, ask in d.shortcuts %}
+    {% if ask %}
+    <button type="button" class="sc-btn" hx-get="/shortcuts/{{ sc.id }}/run" hx-target="#sheet-content">
+    {% else %}
+    <button type="button" class="sc-btn" hx-post="/shortcuts/{{ sc.id }}/run" hx-target="#sc-toast" hx-disabled-elt="this">
+    {% endif %}
+      <span class="sc-icon">{{ sc.icon }}</span><span class="sc-name">{{ sc.name }}</span>
+    </button>
+    {% endfor %}
+  </div>
+  {% else %}
+  <a class="card empty small" href="/shortcuts" style="color:inherit">⚡ 還沒有快捷鍵，到「快捷鍵」頁把常記的一筆存起來，就會出現在這裡</a>
+  {% endif %}
+
+  {# ---------------- 待處理 ---------------- #}
+  {% if d.reminders %}
+  <div>
+    <div class="section-title"><h3>待處理</h3></div>
+    <ul class="card list reminders">
+      {% for r in d.reminders %}
+      <li class="rem-{{ r.level }}">
+        <div class="list-row">
+          <span class="icon sm">{{ r.icon }}</span>
+          <a class="list-main" href="{{ r.href or '#' }}" style="color:inherit">
+            <div class="list-title">{{ r.title }}</div>
+            <div class="list-sub">{{ r.sub }}</div>
+          </a>
+          {% if r.rule_id %}
+          <form method="post" action="/recurring/{{ r.rule_id }}/confirm" class="rem-actions">
+            <input type="hidden" name="back" value="/dashboard">
+            <input class="input rem-amount" name="amount" value="{{ r.amount }}" inputmode="decimal" aria-label="金額">
+            <button class="btn btn-sm btn-primary" type="submit">記下</button>
+            <button class="btn btn-sm btn-ghost" type="submit" formaction="/recurring/{{ r.rule_id }}/skip" title="這一期沒有這筆">略過</button>
+          </form>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {# ---------------- 數字卡片 ---------------- #}
+  <div class="dash-cards">
+    <a class="card dash-card" href="/reports/overview">
+      <div class="k">淨值</div>
+      <div class="v">{{ d.net_worth|money }}</div>
+      {% if d.net_change_month is not none %}
+      <div class="small {{ 'income' if d.net_change_month > 0 else 'expense' if d.net_change_month < 0 else 'muted' }}">比上月底 {{ fmt_int(d.net_change_month, True) }}</div>
+      {% endif %}
+      <div class="small muted">資產 {{ d.assets|wan }} · 負債 {{ d.liabilities|wan }}</div>
+    </a>
+    <a class="card dash-card" href="/reports/monthly">
+      <div class="k">{{ d.today.month }} 月收支</div>
+      <div class="v {{ 'income' if d.net_month > 0 else 'expense' if d.net_month < 0 }}">{{ fmt_int(d.net_month, True) }}</div>
+      <div class="small muted">收入 {{ d.income|money }} · 支出 {{ d.expense|money }}</div>
+      {% if d.expense_top %}<div class="small muted">{% for name, v in d.expense_top %}{{ name }} {{ v|wan }}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
+    </a>
+    <a class="card dash-card" href="/stocks">
+      <div class="k">股票</div>
+      <div class="v">{{ fmt_int(d.stock_value) }}</div>
+      <div class="small {{ 'income' if d.stock_gain > 0 else 'expense' if d.stock_gain < 0 }}">總報酬 {{ fmt_int(d.stock_gain, True) }}{% if d.stock_return_pct is not none %}（{{ fmt_pct(d.stock_return_pct) }}）{% endif %}</div>
+      {% if d.stock_principal %}<div class="small muted">投入本金 {{ d.stock_principal|wan }}</div>{% endif %}
+    </a>
+    <a class="card dash-card" href="/accounts">
+      <div class="k">現金與存款</div>
+      <div class="v">{{ d.cash|money }}</div>
+      <div class="small muted">本月還要付 {{ d.upcoming_total|money }}</div>
+      <div class="small {{ 'income' if d.cash - d.upcoming_total >= 0 else 'expense' }}">付完剩 {{ (d.cash - d.upcoming_total)|money }}</div>
+    </a>
+  </div>
+
+  <div class="dash-cols">
+    {# ---------------- 本月接下來要付的 ---------------- #}
+    <div>
+      <div class="section-title"><h3>本月還要付</h3><span class="small muted">合計 {{ d.upcoming_total|money }}</span></div>
+      {% if d.upcoming %}
+      <ul class="card list">
+        {% for u in d.upcoming %}
+        <li><a class="list-row" href="{{ u.href }}">
+          <span class="icon sm">{{ u.icon }}</span>
+          <span class="list-main"><div class="list-title">{{ u.title }}</div>
+            <div class="list-sub">{{ u.date.month }}/{{ u.date.day }}{% if u.date < d.today %}（已過）{% endif %}</div></span>
+          <span class="list-amount expense">{{ u.amount|money }}</span>
+        </a></li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <div class="card empty small">這個月沒有其他要付的了 🎉</div>
+      {% endif %}
+    </div>
+
+    {# ---------------- 淨值走勢 ---------------- #}
+    <div>
+      <div class="section-title"><h3>淨值走勢</h3><a class="small" href="/reports/overview">財務總覽 ›</a></div>
+      {% set t = d.trend %}
+      {% if t %}
+      <div class="card">
+        <svg class="trend" viewBox="0 0 {{ t.width }} {{ t.height }}" role="img" aria-label="近 12 個月淨值">
+          <g class="grid">
+            {% for y, label in t.ticks %}
+            <line x1="64" x2="{{ t.width - 12 }}" y1="{{ y }}" y2="{{ y }}" class="{{ 'zero' if (y - t.zero_y)|abs < 0.5 }}"></line>
+            <text x="58" y="{{ y + 4 }}" text-anchor="end">{{ label }}</text>
+            {% endfor %}
+          </g>
+          {% for m in t.months %}
+            {% for s in m.segs %}<rect x="{{ s.x }}" y="{{ s.y }}" width="{{ s.w }}" height="{{ [s.h - 1, 0.5]|max }}" rx="2" class="c{{ s.color }}"></rect>{% endfor %}
+            {% if loop.index0 % t.show_every == 0 or loop.last %}
+            <text class="xl" x="{{ m.x + m.w / 2 }}" y="{{ t.height - 8 }}" text-anchor="middle">{{ m.short }}</text>
+            {% endif %}
+          {% endfor %}
+          <path class="net" d="{{ t.net_path }}"></path>
+          {% for m in t.months %}<circle class="net-dot" cx="{{ m.x + m.w / 2 }}" cy="{{ m.net_y }}" r="3.5"></circle>{% endfor %}
+          {% set slot = (t.width - 76) / t.months|length %}
+          {% for m in t.months %}
+          <rect class="hit" x="{{ m.x + m.w / 2 - slot / 2 }}" y="0" width="{{ slot }}" height="{{ t.height - 24 }}"
+                data-tip="<b>{{ m.label }} 月底</b><div class='row'><span>資產</span><span>{{ m.assets|money }}</span></div><div class='row'><span>負債</span><span>−{{ m.liabilities|money }}</span></div><div class='row'><b>淨值</b><b>{{ m.net|money }}</b></div>"></rect>
+          {% endfor %}
+        </svg>
+      </div>
+      {% else %}
+      <div class="card empty small">還沒有資料</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="chart-tip" id="chart-tip"></div>
+<script>
+  (() => {
+    const tip = document.getElementById("chart-tip");
+    let pinned = null;
+    const show = (el, x, y) => {
+      tip.innerHTML = el.dataset.tip; tip.style.display = "block";
+      const w = tip.offsetWidth, h = tip.offsetHeight;
+      tip.style.left = Math.min(Math.max(8, x + 14), innerWidth - w - 8) + "px";
+      tip.style.top = (y + h + 20 > innerHeight ? y - h - 14 : y + 14) + "px";
+      document.querySelectorAll(".trend .on").forEach((e) => e.classList.remove("on")); el.classList.add("on");
+    };
+    const hide = () => { tip.style.display = "none"; document.querySelectorAll(".trend .on").forEach((e) => e.classList.remove("on")); };
+    document.querySelectorAll(".trend [data-tip]").forEach((el) => {
+      el.addEventListener("mousemove", (e) => !pinned && show(el, e.clientX, e.clientY));
+      el.addEventListener("mouseleave", () => !pinned && hide());
+      el.addEventListener("click", (e) => { e.stopPropagation(); pinned = el; show(el, e.clientX, e.clientY); });
+    });
+    document.addEventListener("click", () => { pinned = null; hide(); });
+    addEventListener("scroll", () => { pinned = null; hide(); }, { passive: true });
+  })();
+</script>
+{% endblock %}

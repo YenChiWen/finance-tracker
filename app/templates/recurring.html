@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}固定收支 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="row" style="flex-wrap:wrap">
+    <h1>固定收支</h1>
+    <div class="spacer"></div>
+    <div class="tabs" style="width:auto">
+      <a href="/transactions?view=list" style="padding:6px 14px">清單</a>
+      <a href="/transactions?view=calendar" style="padding:6px 14px">月曆</a>
+      <a href="/categories" style="padding:6px 14px">分類</a>
+      <a href="/recurring" class="active" style="padding:6px 14px">固定</a>
+    </div>
+  </div>
+  <p class="small muted" style="margin:0">每月固定的薪資、保險、給家裡、存款轉帳…設定一次就好。到期時「自動」的直接記下，其他的會在明細頁提醒你按一下確認（可以先改金額）。房貸、信貸的繳款請到「貸款」頁記，會自動拆成本金和利息。</p>
+
+  <div class="row"><div class="spacer"></div><a class="btn btn-primary btn-sm" href="/recurring/new">＋ 新增固定收支</a></div>
+
+  {% if not rules %}
+  <div class="card empty">
+    <div class="big">🔁</div>
+    <p>還沒有固定收支。也可以在明細裡點開某一筆，選「設成每月固定」。</p>
+  </div>
+  {% else %}
+  <ul class="card list">
+    {% for r in rules %}
+    <li class="{{ '' if r.is_active else 'inactive' }}">
+      <a class="list-row" href="/recurring/{{ r.id }}/edit">
+        <span class="icon sm {{ r.type }}">{{ r.category.display_icon if r.category else "🔁" }}</span>
+        <span class="list-main">
+          <div class="list-title">{{ r.name }}{% if r.auto %} <span class="tag">自動</span>{% endif %}{% if not r.is_active %} <span class="tag">已停用</span>{% endif %}</div>
+          <div class="list-sub">
+            每月 {{ r.day }} 號 · {{ r.account.name }}{% if r.to_account %} → {{ r.to_account.name }}{% endif %}
+            {% if r.is_active %} · 下一次 {{ r.next_date.month }}/{{ r.next_date.day }}{% endif %}
+            {% if r.end_date %} · 到 {{ r.end_date.year }}/{{ r.end_date.month }}{% endif %}
+          </div>
+        </span>
+        <span class="list-amount num {{ 'income' if r.type == 'income' else 'expense' if r.type == 'expense' else '' }}">{{ r.amount|money }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% endblock %}

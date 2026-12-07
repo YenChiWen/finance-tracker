@@ -1,0 +1,18 @@
+<div class="sheet-head">
+  <h2>更新 {{ name or symbol }} 股價</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+<form class="sheet-body" method="post" action="/stocks/price" hx-post="/stocks/price" hx-target="#sheet-content">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <input type="hidden" name="symbol" value="{{ symbol }}">
+  <label class="field">
+    <span class="label">{{ symbol }} 目前股價</span>
+    <input class="input" name="price" value="{{ current }}" inputmode="decimal" required autocomplete="off" autofocus>
+    <div class="hint">用來估算市值與未實現損益，可以填今天的收盤價。</div>
+  </label>
+  <label class="field">
+    <span class="label">日期</span>
+    <input class="input" type="date" name="date" value="{{ today.isoformat() }}" required>
+  </label>
+  <button type="submit" class="btn btn-primary btn-block">更新</button>
+</form>

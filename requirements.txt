@@ -1,0 +1,11 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+alembic>=1.13
+jinja2>=3.1
+python-multipart>=0.0.9
+itsdangerous>=2.2
+pydantic-settings>=2.4
+sqladmin>=0.32
+greenlet>=3.0
+openpyxl>=3.1

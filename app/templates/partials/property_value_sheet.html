@@ -1,0 +1,23 @@
+{% set action = "/properties/" ~ p.id ~ "/value" %}
+<div class="sheet-head">
+  <h2>更新估價 · {{ p.name }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+<form class="sheet-body" method="post" action="{{ action }}"
+      {% if not fullpage %}hx-post="{{ action }}" hx-target="#sheet-content"{% endif %}>
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <p class="small muted">目前 {{ fmt_int(st.value) }}（{{ "估價" if st.value_date else "購入價" }}）· 總成本 {{ fmt_int(st.cost) }}</p>
+  <div class="grid2">
+    <label class="field">
+      <span class="label">目前價值</span>
+      <input class="input" name="value" value="{{ form.value }}" inputmode="numeric" autocomplete="off" required>
+    </label>
+    <label class="field">
+      <span class="label">日期</span>
+      <input class="input" type="date" name="date" value="{{ form.date }}" required>
+    </label>
+  </div>
+  <input class="input" name="note" value="{{ form.note }}" placeholder="依據（選填），例如：實價登錄、銀行鑑價" autocomplete="off">
+  <div class="hint">價值變動只影響資產負債表，不算收入或支出。</div>
+  <button type="submit" class="btn btn-primary btn-block">記下</button>
+</form>

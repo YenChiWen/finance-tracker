@@ -1,0 +1,784 @@
+"""股票：買賣、股利、持股、平均成本、損益平衡價、損益。
+
+計算方式（台股）：
+- 手續費 = 成交金額 × 0.1425% × 折數，無條件捨去，最低為交割戶設定的最低手續費（預設 20 元）
+- 證券交易稅（只有賣出）= 成交金額 × 0.3%（ETF，代號 00 開頭，為 0.1%），無條件捨去
+- 買進成本 = 成交金額 + 手續費；平均成本含手續費
+- 賣出：依平均成本扣成本，實收金額減成本為已實現損益
+- 現金股利：存入交割戶；股票股利：股數增加、成本不變（平均成本下降）
+- 持股以「交割戶 + 股票代號」分開計算
+
+股票是資產之間的轉換，不是消費：不出現在明細，只影響交割戶餘額與資產負債表。
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections import defaultdict
+from dataclasses import dataclass, field
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import AccountType, StockKind, StockPrice, StockTrade
+from app.services import accounts as account_svc
+from app.services.common import ServiceError
+
+FEE_RATE = Decimal("0.001425")
+TAX_STOCK = Decimal("0.003")
+TAX_ETF = Decimal("0.001")
+
+
+# ---------------------------------------------------------------- 費用
+
+
+def tax_rate(symbol: str) -> Decimal:
+    return TAX_ETF if symbol.startswith("00") else TAX_STOCK
+
+
+def discount_of(acc) -> Decimal:
+    try:
+        value = Decimal(acc.stock_fee_discount or "1")
+    except InvalidOperation:
+        return Decimal(1)
+    return value if 0 < value <= 1 else Decimal(1)
+
+
+def calc_fee(gross: Decimal, acc) -> int:
+    if gross <= 0:
+        return 0
+    fee = int((gross * FEE_RATE * discount_of(acc)).to_integral_value(rounding=ROUND_DOWN))
+    return max(fee, acc.stock_min_fee or 0)
+
+
+def calc_tax(gross: Decimal, symbol: str) -> int:
+    return int((gross * tax_rate(symbol)).to_integral_value(rounding=ROUND_DOWN))
+
+
+def parse_price(value) -> Decimal:
+    text = str(value or "").replace(",", "").strip()
+    try:
+        price = Decimal(text)
+    except InvalidOperation as exc:
+        raise ServiceError("價格格式不正確") from exc
+    if not price.is_finite() or price <= 0:
+        raise ServiceError("價格必須大於 0")
+    return price
+
+
+def parse_int(value, label: str, allow_blank=False) -> int | None:
+    text = str(value if value is not None else "").replace(",", "").strip()
+    if not text:
+        if allow_blank:
+            return None
+        raise ServiceError(f"請輸入{label}")
+    try:
+        number = int(text)
+    except ValueError as exc:
+        raise ServiceError(f"{label}必須是整數") from exc
+    if number < 0:
+        raise ServiceError(f"{label}不能是負數")
+    return number
+
+
+def fmt_price(value: Decimal | None) -> str:
+    if value is None:
+        return "–"
+    text = f"{value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def fmt_pct(value: Decimal | None) -> str:
+    """+7.6%"""
+    return "–" if value is None else f"{value:+.1f}%"
+
+
+def fmt_int(value: Decimal | int | None, signed=False) -> str:
+    if value is None:
+        return "–"
+    n = int(Decimal(value).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return ("+" if signed and n > 0 else "") + f"{n:,}"
+
+
+# ---------------------------------------------------------------- 持股
+
+
+@dataclass
+class Holding:
+    account_id: int
+    symbol: str
+    name: str = ""
+    shares: int = 0
+    cost: Decimal = Decimal(0)  # 含買進手續費
+    realized: Decimal = Decimal(0)
+    dividends: int = 0  # 累計現金股利
+
+    @property
+    def avg_cost(self) -> Decimal | None:
+        return self.cost / self.shares if self.shares else None
+
+    def break_even(self, acc) -> Decimal | None:
+        """全部賣出剛好不賺不賠的價格（扣掉賣出手續費與交易稅）。"""
+        if not self.shares:
+            return None
+        keep = 1 - FEE_RATE * discount_of(acc) - tax_rate(self.symbol)
+        return self.cost / (self.shares * keep)
+
+
+@dataclass
+class Book:
+    holdings: dict[tuple[int, str], Holding] = field(default_factory=dict)
+
+    def get(self, account_id: int, symbol: str) -> Holding:
+        key = (account_id, symbol)
+        if key not in self.holdings:
+            self.holdings[key] = Holding(account_id, symbol)
+        return self.holdings[key]
+
+    def apply(self, t: StockTrade) -> Decimal:
+        """套用一筆紀錄，回傳這筆的已實現損益。"""
+        h = self.get(t.account_id, t.symbol)
+        if t.name:
+            h.name = t.name
+        if t.kind == StockKind.BUY:
+            h.shares += t.shares
+            h.cost += Decimal(t.amount)
+        elif t.kind == StockKind.STOCK_DIVIDEND:
+            h.shares += t.shares
+        elif t.kind == StockKind.CASH_DIVIDEND:
+            h.dividends += t.amount
+        elif t.kind == StockKind.SELL:
+            if t.shares > h.shares:
+                raise ServiceError(
+                    f"{t.date:%Y/%m/%d} 賣出 {t.symbol} {t.shares:,} 股，但當時只有 {h.shares:,} 股"
+                )
+            cost_out = h.cost / h.shares * t.shares
+            h.shares -= t.shares
+            h.cost = h.cost - cost_out if h.shares else Decimal(0)
+            gain = Decimal(t.amount) - cost_out
+            h.realized += gain
+            return gain
+        return Decimal(0)
+
+
+def list_trades(db: Session, user_id: int, as_of: dt.date | None = None,
+                managed: bool | None = False, account_id: int | None = None) -> list[StockTrade]:
+    """managed：False＝只有你自己的（預設，資產、報表都用這個）；True＝只有代管帳戶；None＝全部。
+    account_id：只看某一個交割帳戶（股票頁的帳戶頁籤）。"""
+    stmt = select(StockTrade).where(StockTrade.user_id == user_id)
+    if account_id is not None:
+        stmt = stmt.where(StockTrade.account_id == account_id)
+    if managed is not None:
+        from app.models import Account
+
+        stmt = stmt.join(Account, StockTrade.account_id == Account.id).where(Account.managed.is_(managed))
+    if as_of is not None:
+        stmt = stmt.where(StockTrade.date <= as_of)
+    return list(db.scalars(stmt.order_by(StockTrade.date, StockTrade.id)).unique())
+
+
+def build_book(trades: list[StockTrade]) -> tuple[Book, dict[int, Decimal]]:
+    book, realized = Book(), {}
+    for t in trades:
+        gain = book.apply(t)
+        if t.kind == StockKind.SELL:
+            realized[t.id] = gain
+    return book, realized
+
+
+# ---------------------------------------------------------------- 股價
+
+
+def latest_price(db: Session, user_id: int, symbol: str, as_of: dt.date | None = None) -> tuple[Decimal, dt.date] | None:
+    """某天（含）以前最新的股價：你更新的股價，或最近一次買賣的成交價，取比較新的。"""
+    stmt = select(StockPrice).where(StockPrice.user_id == user_id, StockPrice.symbol == symbol)
+    if as_of is not None:
+        stmt = stmt.where(StockPrice.date <= as_of)
+    manual = db.scalars(stmt.order_by(StockPrice.date.desc(), StockPrice.id.desc())).first()
+    trade = None
+    for t in reversed(list_trades(db, user_id, as_of, managed=None)):
+        if t.symbol == symbol and t.kind in (StockKind.BUY, StockKind.SELL) and t.price:
+            trade = (Decimal(t.price), t.date)
+            break
+    candidates = [c for c in [(Decimal(manual.price), manual.date) if manual else None, trade] if c]
+    return max(candidates, key=lambda c: c[1]) if candidates else None
+
+
+def set_price(db: Session, user_id: int, symbol: str, date: dt.date | None, price) -> None:
+    symbol = (symbol or "").strip().upper()
+    if not symbol:
+        raise ServiceError("請輸入股票代號")
+    if date is None:
+        raise ServiceError("請選擇日期")
+    value = parse_price(price)
+    existing = db.scalar(
+        select(StockPrice).where(StockPrice.user_id == user_id, StockPrice.symbol == symbol, StockPrice.date == date)
+    )
+    if existing:
+        existing.price = str(value)
+    else:
+        db.add(StockPrice(user_id=user_id, symbol=symbol, date=date, price=str(value)))
+    db.commit()
+
+
+# ---------------------------------------------------------------- 總覽
+
+
+@dataclass
+class Position:
+    holding: Holding
+    account: object
+    price: Decimal | None
+    price_date: dt.date | None
+
+    @property
+    def value(self) -> Decimal | None:
+        return self.price * self.holding.shares if self.price is not None else None
+
+    @property
+    def unrealized(self) -> Decimal | None:
+        return self.value - self.holding.cost if self.value is not None else None
+
+    @property
+    def unrealized_pct(self) -> Decimal | None:
+        if self.unrealized is None or not self.holding.cost:
+            return None
+        return self.unrealized / self.holding.cost * 100
+
+    @property
+    def break_even(self) -> Decimal | None:
+        return self.holding.break_even(self.account)
+
+
+@dataclass
+class Overview:
+    positions: list[Position]
+    realized: Decimal
+    dividends: int
+
+    @property
+    def total_value(self) -> Decimal:
+        return sum((p.value if p.value is not None else p.holding.cost for p in self.positions), Decimal(0))
+
+    @property
+    def total_cost(self) -> Decimal:
+        return sum((p.holding.cost for p in self.positions), Decimal(0))
+
+    @property
+    def unrealized(self) -> Decimal:
+        return self.total_value - self.total_cost
+
+    @property
+    def unrealized_pct(self) -> Decimal | None:
+        return self.unrealized / self.total_cost * 100 if self.total_cost else None
+
+
+def overview(db: Session, user_id: int, as_of: dt.date | None = None, managed: bool = False,
+             account_id: int | None = None) -> Overview:
+    book, _ = build_book(list_trades(db, user_id, as_of, managed=managed, account_id=account_id))
+    accounts = {a.id: a for a in account_svc.list_accounts(db, user_id)}
+    positions = []
+    for h in sorted(book.holdings.values(), key=lambda h: (h.symbol, h.account_id)):
+        if not h.shares:
+            continue
+        found = latest_price(db, user_id, h.symbol, as_of)
+        positions.append(Position(h, accounts[h.account_id], found[0] if found else None, found[1] if found else None))
+    return Overview(
+        positions,
+        sum((h.realized for h in book.holdings.values()), Decimal(0)),
+        sum(h.dividends for h in book.holdings.values()),
+    )
+
+
+def value_at(db: Session, user_id: int, as_of: dt.date, managed: bool = False,
+             account_id: int | None = None) -> dict[str, int]:
+    """某天結束時各股票（合併所有交割戶）的市值；沒有股價時以成本計。給資產負債表用。"""
+    book, _ = build_book(list_trades(db, user_id, as_of, managed=managed, account_id=account_id))
+    shares: dict[str, int] = defaultdict(int)
+    cost: dict[str, Decimal] = defaultdict(Decimal)
+    for h in book.holdings.values():
+        shares[h.symbol] += h.shares
+        cost[h.symbol] += h.cost
+    values = {}
+    for symbol, n in shares.items():
+        if not n:
+            values[symbol] = 0
+            continue
+        found = latest_price(db, user_id, symbol, as_of)
+        amount = found[0] * n if found else cost[symbol]
+        values[symbol] = int(amount.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return values
+
+
+def value_by_account(db: Session, user_id: int, as_of: dt.date, managed: bool = False) -> dict[int, int]:
+    """某天結束時各交割戶的股票市值；沒有股價時以成本計。給資產負債表用。"""
+    book, _ = build_book(list_trades(db, user_id, as_of, managed=managed))
+    prices: dict[str, Decimal | None] = {}
+    values: dict[int, Decimal] = defaultdict(Decimal)
+    for (account_id, symbol), h in book.holdings.items():
+        if not h.shares:
+            values[account_id] += 0
+            continue
+        if symbol not in prices:
+            found = latest_price(db, user_id, symbol, as_of)
+            prices[symbol] = found[0] if found else None
+        price = prices[symbol]
+        values[account_id] += price * h.shares if price is not None else h.cost
+    return {k: int(v.quantize(Decimal("1"), rounding=ROUND_HALF_UP)) for k, v in values.items()}
+
+
+def names(db: Session, user_id: int) -> dict[str, str]:
+    """股票代號 → 最近一次填的名稱。"""
+    result = {}
+    for t in list_trades(db, user_id, managed=None):
+        if t.name:
+            result[t.symbol] = t.name
+    return result
+
+
+# ---------------------------------------------------------------- 新增、修改、刪除
+
+
+def can_settle(acc, keep_account_id: int | None = None) -> bool:
+    if keep_account_id is not None and acc.id == keep_account_id:
+        return True
+    return acc.type == AccountType.BANK and acc.use_stock
+
+
+def settlement_accounts(db: Session, user_id: int, keep_account_id: int | None = None) -> list:
+    return [
+        a for a in account_svc.list_accounts(db, user_id)
+        if (a.is_active or a.id == keep_account_id) and can_settle(a, keep_account_id)
+    ]
+
+
+def _validated(db: Session, user_id: int, *, kind, date, account_id, symbol, name, shares, price,
+               fee, tax, amount, note, keep_account_id=None) -> dict:
+    if date is None:
+        raise ServiceError("請選擇日期")
+    try:
+        kind = StockKind(kind)
+    except ValueError as exc:
+        raise ServiceError("種類不正確") from exc
+    symbol = (symbol or "").strip().upper()
+    if not symbol:
+        raise ServiceError("請輸入股票代號")
+    if account_id is None:
+        raise ServiceError("請選擇交割帳戶")
+    acc = account_svc.get(db, user_id, account_id)
+    if not can_settle(acc, keep_account_id):
+        raise ServiceError(f"「{acc.name}」沒有打開「股票」開關，可以到帳戶設定裡打開")
+
+    out = {
+        "kind": kind.value, "date": date, "account_id": acc.id, "symbol": symbol,
+        "name": (name or "").strip(), "note": (note or "").strip(),
+        "shares": 0, "price": "", "fee": 0, "tax": 0, "amount": 0,
+    }
+    if kind in (StockKind.BUY, StockKind.SELL):
+        n = parse_int(shares, "股數")
+        if not n:
+            raise ServiceError("股數必須大於 0")
+        p = parse_price(price)
+        gross = p * n
+        fee_value = parse_int(fee, "手續費", allow_blank=True)
+        fee_value = calc_fee(gross, acc) if fee_value is None else fee_value
+        tax_value = 0
+        if kind == StockKind.SELL:
+            tax_value = parse_int(tax, "交易稅", allow_blank=True)
+            tax_value = calc_tax(gross, symbol) if tax_value is None else tax_value
+        gross_int = int(gross.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        total = gross_int + fee_value if kind == StockKind.BUY else gross_int - fee_value - tax_value
+        if total <= 0:
+            raise ServiceError("手續費和交易稅不能超過成交金額")
+        out.update(shares=n, price=format(p.normalize(), "f"), fee=fee_value, tax=tax_value, amount=total)
+    elif kind == StockKind.CASH_DIVIDEND:
+        value = parse_int(amount, "股利金額")
+        if not value:
+            raise ServiceError("股利金額必須大於 0")
+        out["amount"] = value
+    else:  # 股票股利
+        n = parse_int(shares, "配股股數")
+        if not n:
+            raise ServiceError("配股股數必須大於 0")
+        out["shares"] = n
+    return out
+
+
+def _check_book(db: Session, user_id: int) -> None:
+    db.flush()
+    build_book(list_trades(db, user_id, managed=None))
+    from app.services import pledges  # 質押中的股數不能賣
+
+    pledges.check_consistency(db, user_id)
+
+
+def create(db: Session, user_id: int, **kwargs) -> StockTrade:
+    trade = StockTrade(user_id=user_id, **_validated(db, user_id, **kwargs))
+    db.add(trade)
+    try:
+        _check_book(db, user_id)
+    except ServiceError:
+        db.rollback()
+        raise
+    db.commit()
+    return trade
+
+
+def get(db: Session, user_id: int, trade_id: int) -> StockTrade:
+    trade = db.get(StockTrade, trade_id)
+    if trade is None or trade.user_id != user_id:
+        raise ServiceError("找不到這筆股票紀錄")
+    return trade
+
+
+def update(db: Session, user_id: int, trade_id: int, **kwargs) -> StockTrade:
+    trade = get(db, user_id, trade_id)
+    kwargs.setdefault("keep_account_id", trade.account_id)
+    for key, value in _validated(db, user_id, **kwargs).items():
+        setattr(trade, key, value)
+    try:
+        _check_book(db, user_id)
+    except ServiceError:
+        db.rollback()
+        raise
+    db.commit()
+    return trade
+
+
+def delete(db: Session, user_id: int, trade_id: int) -> None:
+    trade = get(db, user_id, trade_id)
+    db.delete(trade)
+    try:
+        _check_book(db, user_id)
+    except ServiceError as exc:
+        db.rollback()
+        raise ServiceError(f"刪掉這筆之後，後面的賣出會不夠：{exc}") from exc
+    db.commit()
+
+
+def twd_flows(db: Session, user_id: int, as_of: dt.date | None = None) -> dict[int, int]:
+    """各交割戶因股票產生的新台幣進出（正數為增加）。"""
+    result: dict[int, int] = defaultdict(int)
+    for t in list_trades(db, user_id, as_of, managed=None):
+        if t.kind == StockKind.BUY:
+            result[t.account_id] -= t.amount
+        elif t.kind in (StockKind.SELL, StockKind.CASH_DIVIDEND):
+            result[t.account_id] += t.amount
+    return dict(result)
+
+
+# ---------------------------------------------------------------- 每月統計
+
+
+@dataclass
+class MonthStat:
+    year: int
+    month: int
+    bought: int = 0  # 買進付出（含手續費）
+    sold: int = 0  # 賣出實收
+    dividends: int = 0
+    fees: int = 0  # 手續費 + 交易稅
+    realized: Decimal = Decimal(0)
+    count: int = 0
+    end_value: int | None = None
+
+
+def _month_end(year: int, month: int) -> dt.date:
+    return dt.date(year + (month == 12), month % 12 + 1, 1) - dt.timedelta(days=1)
+
+
+def year_stats(db: Session, user_id: int, year: int, today: dt.date | None = None,
+               managed: bool = False, account_id: int | None = None) -> list[MonthStat]:
+    today = today or dt.date.today()
+    trades = list_trades(db, user_id, managed=managed, account_id=account_id)
+    _, realized = build_book(trades)
+    stats = []
+    for m in range(1, 13):
+        start, end = dt.date(year, m, 1), _month_end(year, m)
+        s = MonthStat(year, m)
+        for t in trades:
+            if not start <= t.date <= end:
+                continue
+            s.count += 1
+            s.fees += t.fee + t.tax
+            if t.kind == StockKind.BUY:
+                s.bought += t.amount
+            elif t.kind == StockKind.SELL:
+                s.sold += t.amount
+                s.realized += realized.get(t.id, Decimal(0))
+            elif t.kind == StockKind.CASH_DIVIDEND:
+                s.dividends += t.amount
+        if start <= today:
+            s.end_value = sum(value_at(db, user_id, min(end, today), managed, account_id).values())
+        stats.append(s)
+    return stats
+
+
+def trades_in_month(db: Session, user_id: int, year: int, month: int, managed: bool = False,
+                    account_id: int | None = None) -> list[StockTrade]:
+    start, end = dt.date(year, month, 1), _month_end(year, month)
+    return [t for t in list_trades(db, user_id, managed=managed, account_id=account_id) if start <= t.date <= end]
+
+
+# ---------------------------------------------------------------- 個股與查詢
+
+
+@dataclass
+class SymbolSummary:
+    symbol: str
+    name: str
+    trades: list[StockTrade]  # 由新到舊
+    realized_by_trade: dict[int, Decimal]
+    positions: list[Position]  # 目前仍持有的（依交割帳戶）
+    shares: int
+    cost: Decimal
+    realized: Decimal
+    dividends: int
+    bought_shares: int
+    sold_shares: int
+    price: Decimal | None
+    price_date: dt.date | None
+
+    @property
+    def value(self) -> Decimal | None:
+        return self.price * self.shares if self.price is not None and self.shares else None
+
+    @property
+    def unrealized(self) -> Decimal | None:
+        return self.value - self.cost if self.value is not None else None
+
+    @property
+    def total_return(self) -> Decimal:
+        """已實現 + 未實現 + 股利。"""
+        return self.realized + (self.unrealized or 0) + self.dividends
+
+    @property
+    def unrealized_pct(self) -> Decimal | None:
+        """未實現損益 ÷ 目前持股成本。"""
+        return self.unrealized / self.cost * 100 if self.unrealized is not None and self.cost else None
+
+    @property
+    def total_return_pct(self) -> Decimal | None:
+        """總報酬 ÷ 累計買進投入的金額（含手續費）。"""
+        invested = sum(t.amount for t in self.trades if t.kind == StockKind.BUY)
+        return self.total_return / invested * 100 if invested else None
+
+
+def symbol_summary(db: Session, user_id: int, symbol: str, managed: bool = False,
+                   account_id: int | None = None) -> SymbolSummary | None:
+    symbol = symbol.strip().upper()
+    all_trades = list_trades(db, user_id, managed=managed, account_id=account_id)
+    mine = [t for t in all_trades if t.symbol == symbol]
+    if not mine:
+        return None
+    book, realized = build_book(all_trades)
+    holdings = [h for h in book.holdings.values() if h.symbol == symbol]
+    accounts = {a.id: a for a in account_svc.list_accounts(db, user_id)}
+    found = latest_price(db, user_id, symbol)
+    price, price_date = (found if found else (None, None))
+    positions = [Position(h, accounts[h.account_id], price, price_date) for h in holdings if h.shares]
+    return SymbolSummary(
+        symbol=symbol,
+        name=names(db, user_id).get(symbol, ""),
+        trades=list(reversed(mine)),
+        realized_by_trade={t.id: realized[t.id] for t in mine if t.id in realized},
+        positions=positions,
+        shares=sum(h.shares for h in holdings),
+        cost=sum((h.cost for h in holdings), Decimal(0)),
+        realized=sum((h.realized for h in holdings), Decimal(0)),
+        dividends=sum(h.dividends for h in holdings),
+        bought_shares=sum(t.shares for t in mine if t.kind == StockKind.BUY),
+        sold_shares=sum(t.shares for t in mine if t.kind == StockKind.SELL),
+        price=price,
+        price_date=price_date,
+    )
+
+
+@dataclass
+class SymbolHit:
+    symbol: str
+    name: str
+    shares: int
+    count: int
+    last_date: dt.date
+
+
+def search(db: Session, user_id: int, query: str = "", managed: bool = False,
+           account_id: int | None = None) -> list[SymbolHit]:
+    """依代號或名稱查詢交易過的股票（包含已經賣光的）。空字串列出全部。"""
+    q = query.strip().upper()
+    all_trades = list_trades(db, user_id, managed=managed, account_id=account_id)
+    book, _ = build_book(all_trades)
+    stock_names = names(db, user_id)
+    hits: dict[str, SymbolHit] = {}
+    for t in all_trades:
+        hit = hits.get(t.symbol)
+        if hit is None:
+            hit = hits[t.symbol] = SymbolHit(t.symbol, stock_names.get(t.symbol, ""), 0, 0, t.date)
+        hit.count += 1
+        hit.last_date = max(hit.last_date, t.date)
+    for h in book.holdings.values():
+        if h.symbol in hits:
+            hits[h.symbol].shares += h.shares
+    result = [h for h in hits.values() if not q or q in h.symbol or q in h.name.upper()]
+    return sorted(result, key=lambda h: (-(h.shares > 0), -h.last_date.toordinal(), h.symbol))
+
+
+def trading_accounts(db: Session, user_id: int) -> list:
+    """有股票交易的交割帳戶（股票頁的帳戶頁籤）：自己的在前、代管的在後。"""
+    used = set(db.scalars(select(StockTrade.account_id).where(StockTrade.user_id == user_id).distinct()))
+    accs = [a for a in account_svc.list_accounts(db, user_id) if a.id in used or (a.use_stock and a.is_active)]
+    return sorted(accs, key=lambda a: (bool(a.managed), a.sort_order, a.id))
+
+
+def has_managed(db: Session, user_id: int) -> bool:
+    """有沒有代管帳戶（股票頁要不要顯示「我的／代管」切換）。"""
+    return any(a.managed and a.use_stock for a in account_svc.list_accounts(db, user_id))
+
+
+@dataclass
+class PricedHolding:
+    """某天持有的一檔股票（合併所有交割戶）和當時用來估市值的股價。"""
+
+    symbol: str
+    name: str
+    shares: int
+    price: Decimal | None
+    price_date: dt.date | None
+
+    @property
+    def value(self) -> int | None:
+        if self.price is None:
+            return None
+        return int((self.price * self.shares).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def holdings_at(db: Session, user_id: int, as_of: dt.date, managed: bool = False) -> list[PricedHolding]:
+    """某天結束時持有的股票和當時的股價，給資產負債表「調整月底股價」用。"""
+    book, _ = build_book(list_trades(db, user_id, as_of, managed=managed))
+    shares: dict[str, int] = defaultdict(int)
+    for h in book.holdings.values():
+        shares[h.symbol] += h.shares
+    label = names(db, user_id)
+    out = []
+    for symbol in sorted(s for s, n in shares.items() if n):
+        found = latest_price(db, user_id, symbol, as_of)
+        out.append(PricedHolding(symbol, label.get(symbol, ""), shares[symbol],
+                                 found[0] if found else None, found[1] if found else None))
+    return out
+
+
+# ---------------------------------------------------------------- 走勢圖
+
+
+@dataclass
+class TrendPoint:
+    date: dt.date
+    value: int  # 月底市值（沒有股價時以成本計）
+    cost: int  # 月底持股成本
+
+
+def trend(db: Session, user_id: int, months: int | None = 24, today: dt.date | None = None,
+          managed: bool = False, account_id: int | None = None) -> list[TrendPoint]:
+    """每月底的股票市值與持股成本；months=None 表示從第一筆紀錄開始。"""
+    today = today or dt.date.today()
+    trades = list_trades(db, user_id, managed=managed, account_id=account_id)
+    if not trades:
+        return []
+    first = trades[0].date
+    y, m = today.year, today.month
+    ends = []
+    while True:
+        end = min(_month_end(y, m), today)
+        if end < first or (months is not None and len(ends) >= months):
+            break
+        ends.append(end)
+        y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+    ends.reverse()
+    # 股價：手動更新的股價與成交價，依日期排好，逐月往前推
+    prices: dict[str, list[tuple[dt.date, Decimal]]] = defaultdict(list)
+    for p in db.scalars(select(StockPrice).where(StockPrice.user_id == user_id)):
+        prices[p.symbol].append((p.date, Decimal(p.price)))
+    for t in list_trades(db, user_id, managed=None):
+        if t.kind in (StockKind.BUY, StockKind.SELL) and t.price:
+            prices[t.symbol].append((t.date, Decimal(t.price)))
+    for v in prices.values():
+        v.sort(key=lambda x: x[0])
+
+    def price_at(symbol: str, d: dt.date) -> Decimal | None:
+        found = None
+        for pd, pr in prices.get(symbol, ()):
+            if pd > d:
+                break
+            found = pr
+        return found
+
+    book, i, out = Book(), 0, []
+    for end in ends:
+        while i < len(trades) and trades[i].date <= end:
+            book.apply(trades[i])
+            i += 1
+        shares: dict[str, int] = defaultdict(int)
+        cost: dict[str, Decimal] = defaultdict(Decimal)
+        for h in book.holdings.values():
+            shares[h.symbol] += h.shares
+            cost[h.symbol] += h.cost
+        value = Decimal(0)
+        for symbol, n in shares.items():
+            if n:
+                p = price_at(symbol, end)
+                value += p * n if p is not None else cost[symbol]
+        out.append(TrendPoint(end, int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
+                              int(sum(cost.values(), Decimal(0)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))))
+    return out
+
+
+@dataclass
+class TrendChart:
+    width: int
+    height: int
+    ticks: list  # (y, label)
+    points: list  # dict: x, vy, cy, label, value, cost
+    value_path: str
+    cost_path: str
+    area_path: str
+    show_every: int
+
+
+def trend_chart(points: list[TrendPoint], width: int = 640, height: int = 220) -> TrendChart | None:
+    if len(points) < 2:
+        return None
+    left, right, top, bottom = 64, 12, 10, 26
+    hi = max(max(p.value, p.cost) for p in points)
+    lo = min(min(p.value, p.cost) for p in points)
+    lo = 0 if lo >= 0 and lo < hi * 0.5 else lo
+    span = hi - lo or 1
+    raw = span / 4
+    mag = 10 ** (len(str(int(raw))) - 1)
+    step = next(s * mag for s in (1, 2, 2.5, 5, 10) if s * mag >= raw)
+    lo = (lo // step) * step
+    hi = lo + step * 4 if lo + step * 4 >= hi else lo + step * 5
+    n = int(round((hi - lo) / step))
+    ph = height - top - bottom
+    pw = width - left - right
+    ys = lambda v: top + ph - (v - lo) / (hi - lo) * ph
+
+    def label(v):
+        v = int(v)
+        if abs(v) >= 10_000:
+            return f"{v / 10_000:,.0f}萬" if v % 10_000 == 0 or abs(v) >= 100_000 else f"{v / 10_000:,.1f}萬"
+        return f"{v:,}"
+
+    ticks = [(round(ys(lo + step * k), 1), label(lo + step * k)) for k in range(n + 1)]
+    pts = []
+    for k, p in enumerate(points):
+        x = left + pw * k / (len(points) - 1)
+        pts.append({"x": round(x, 1), "vy": round(ys(p.value), 1), "cy": round(ys(p.cost), 1),
+                    "label": f"{p.date:%Y/%m}", "short": f"{p.date:%y/%m}" if p.date.month == 1 or k == 0 else f"{p.date.month}月",
+                    "value": p.value, "cost": p.cost, "gain": p.value - p.cost})
+    vpath = "M" + " L".join(f"{q['x']},{q['vy']}" for q in pts)
+    cpath = "M" + " L".join(f"{q['x']},{q['cy']}" for q in pts)
+    base = round(ys(max(lo, 0)) if lo <= 0 else top + ph, 1)
+    area = vpath + f" L{pts[-1]['x']},{base} L{pts[0]['x']},{base} Z"
+    return TrendChart(width, height, ticks, pts, vpath, cpath, area, max(1, -(-len(pts) // 8)))

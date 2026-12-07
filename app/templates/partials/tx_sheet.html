@@ -1,0 +1,152 @@
+{% macro delete_button(confirm_text) %}
+  {% if fullpage %}
+  <form method="post" action="/transactions/{{ tx.id }}/delete" onsubmit="return confirm('{{ confirm_text }}');">
+    <input type="hidden" name="month" value="{{ month_str }}">
+    <input type="hidden" name="view" value="{{ view }}">
+    <input type="hidden" name="day" value="{{ day.isoformat() }}">
+    <button type="submit" class="btn btn-block btn-danger">刪除這筆</button>
+  </form>
+  {% else %}
+  <button type="button" class="btn btn-block btn-danger"
+          hx-post="/transactions/{{ tx.id }}/delete" hx-vals='{"month": "{{ month_str }}", "view": "{{ view }}", "day": "{{ day.isoformat() }}"}'
+          hx-target="#sheet-content" hx-confirm="{{ confirm_text }}">刪除這筆</button>
+  {% endif %}
+{% endmacro %}
+{# 記一筆／編輯的彈出視窗內容 #}
+{% set editing = tx is not none %}
+{% set action = "/transactions/" ~ tx.id if editing else "/transactions" %}
+{% set default_account = form.account_id or (accounts[0].id if accounts else none) %}
+
+{% macro category_picker(kind, tree_) %}
+<div data-for-type="{{ kind }}">
+  <div class="cat-grid chips">
+    {% for top, subs in tree_ %}
+      {% set sel = form.category_id == top.id or (subs | selectattr("id", "equalto", form.category_id) | list) %}
+      <input type="radio" name="category_id" id="{{ kind }}-c{{ top.id }}" value="{{ top.id }}" data-top="{{ top.id }}"
+             {% if form.category_id == top.id %}checked{% endif %}>
+      <label class="chip" for="{{ kind }}-c{{ top.id }}" {% if sel and form.category_id != top.id %}style="border-color: var(--primary)"{% endif %}>
+        <span class="e">{{ top.display_icon }}</span>{{ top.name }}
+      </label>
+    {% else %}
+      <p class="muted small">還沒有{{ "支出" if kind == "expense" else "收入" }}分類，<a href="/categories?kind={{ kind }}">去新增</a></p>
+    {% endfor %}
+  </div>
+  {% for top, subs in tree_ if subs %}
+  <div class="subcats chips scroll hidden" data-parent="{{ top.id }}">
+    <span class="small muted" style="align-self:center">{{ top.name }}：</span>
+    {% for s in subs %}
+    <input type="radio" name="category_id" id="{{ kind }}-c{{ s.id }}" value="{{ s.id }}" data-top="{{ top.id }}"
+           {% if form.category_id == s.id %}checked{% endif %}>
+    <label class="chip" for="{{ kind }}-c{{ s.id }}">{{ s.name }}</label>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro account_picker(name, selected, prefix) %}
+<div class="chips scroll">
+  {% for a in accounts %}
+  <input type="radio" name="{{ name }}" id="{{ prefix }}-a{{ a.id }}" value="{{ a.id }}" {% if selected == a.id %}checked{% endif %}>
+  <label class="chip" for="{{ prefix }}-a{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+  {% endfor %}
+  {# 已停用的帳戶放在最後（補舊帳時用得到） #}
+  {% for a in inactive_accounts or [] %}
+  <input type="radio" name="{{ name }}" id="{{ prefix }}-a{{ a.id }}" value="{{ a.id }}" {% if selected == a.id %}checked{% endif %}>
+  <label class="chip chip-dim" for="{{ prefix }}-a{{ a.id }}" title="已停用">{{ a.icon }} {{ a.name }}（停用）</label>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+<div class="sheet-head">
+  <h2>{{ "編輯" if editing else "記一筆" }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+
+{% if editing and tx.type == "adjustment" %}
+<div class="sheet-body">
+  <div class="row">
+    <span class="icon">{{ tx.account.icon }}</span>
+    <div class="list-main">
+      <div class="list-title">{{ tx.account.name }} · 價值調整</div>
+      <div class="list-sub">{{ tx.date.year }}/{{ tx.date.month }}/{{ tx.date.day }}{{ " · " ~ tx.note if tx.note }}</div>
+    </div>
+    <span class="list-amount {{ 'income' if tx.amount > 0 else 'expense' }}">{{ "+" if tx.amount > 0 }}{{ tx.amount|money }}</span>
+  </div>
+  <p class="small muted">這是「更新價值」時自動記下的差額，只影響資產負債表，不算收入或支出。要改成別的價值，請到帳戶頁重新「更新價值」；記錯的話可以刪除。</p>
+  <a class="btn btn-block" href="/accounts/{{ tx.account_id }}/edit">到帳戶頁更新價值</a>
+  {{ delete_button("確定要刪除這筆價值調整嗎？") }}
+</div>
+{% else %}
+<form class="tx-form sheet-body" method="post" action="{{ action }}"
+      {% if not fullpage %}hx-post="{{ action }}" hx-target="#sheet-content"{% endif %}
+      data-autofocus="{{ 'false' if editing else 'true' }}"
+      {% if not editing and cat_accounts %}data-cat-accounts='{{ cat_accounts|tojson }}'{% endif %}>
+  <input type="hidden" name="month" value="{{ month_str }}">
+  <input type="hidden" name="view" value="{{ view }}">
+  <input type="hidden" name="day" value="{{ day.isoformat() }}">
+
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  {% if saved %}<div class="alert alert-ok">✓ {{ saved }}，可以繼續記下一筆</div>{% endif %}
+
+  <div class="seg">
+    {% for value, label in [("expense", "支出"), ("income", "收入"), ("transfer", "轉帳")] %}
+    <input type="radio" name="type" id="type-{{ value }}" value="{{ value }}" {% if form.type == value %}checked{% endif %}>
+    <label for="type-{{ value }}">{{ label }}</label>
+    {% endfor %}
+  </div>
+
+  <div class="amount-box">
+    <span class="cur">NT$</span>
+    <input class="amount-input" type="text" name="amount" value="{{ form.amount }}"
+           inputmode="decimal" placeholder="0" autocomplete="off" aria-label="金額" required data-calc>
+  </div>
+  <div class="calc-row">
+    {% for op, label in [("+", "＋"), ("-", "−"), ("*", "×"), ("/", "÷")] %}
+    <button type="button" class="calc-op" data-op="{{ op }}" aria-label="{{ label }}">{{ label }}</button>
+    {% endfor %}
+    <span class="calc-result num" aria-live="polite"></span>
+  </div>
+
+  {{ category_picker("expense", expense_tree) }}
+  {{ category_picker("income", income_tree) }}
+
+  <div class="field">
+    <span class="label" data-from-label>付款帳戶</span>
+    {{ account_picker("account_id", default_account, "from") }}
+  </div>
+
+  <div class="field" data-for-type="transfer">
+    <span class="label">轉到哪個帳戶</span>
+    {{ account_picker("to_account_id", form.to_account_id, "to") }}
+    <div class="hint">繳信用卡費：從銀行帳戶轉到信用卡</div>
+  </div>
+
+  <div class="field">
+    <span class="label">日期</span>
+    <div class="date-row">
+      <input class="input" type="date" name="date" value="{{ form.date }}" required aria-label="日期">
+      <button type="button" class="quick-day" data-date-offset="1">昨天</button>
+      <button type="button" class="quick-day" data-date-offset="0">今天</button>
+    </div>
+  </div>
+
+  <label class="field">
+    <span class="label">備註（選填）</span>
+    <input class="input" type="text" name="note" value="{{ form.note }}" placeholder="例如：午餐便當" autocomplete="off">
+  </label>
+
+  <button type="submit" class="btn btn-primary btn-block">{{ "儲存" if editing else "記下" }}</button>
+
+  {% if editing %}
+  <a class="btn btn-block btn-ghost" href="/recurring/new?from_tx={{ tx.id }}">🔁 設成每月固定</a>
+  {{ delete_button("確定要刪除這筆紀錄嗎？") }}
+  {% if tx.import_source %}<p class="hint">匯入來源：{{ tx.import_source }}</p>{% endif %}
+  {% endif %}
+</form>
+{% endif %}
+
+{% if oob %}
+  {% include "partials/tx_summary.html" %}
+  {% include "partials/tx_list.html" %}
+{% endif %}

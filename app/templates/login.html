@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}登入 · 記帳本{% endblock %}
+{% block body %}
+<div class="login-wrap">
+  <div class="card card-pad login-card stack">
+    <div class="logo">📒</div>
+    <h1 style="text-align:center">記帳本</h1>
+    {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+    {% if demo_mode %}
+    <div class="alert" style="background:var(--primary-soft)">示範帳號：<strong>{{ demo_login[0] }}</strong>，密碼：<strong>{{ demo_login[1] }}</strong></div>
+    {% endif %}
+    <form method="post" action="/login" class="stack">
+      <label class="field">
+        <span class="label">帳號</span>
+        <input class="input" name="username" value="{{ username }}" autocomplete="username" autocapitalize="off" required autofocus>
+      </label>
+      <label class="field">
+        <span class="label">密碼</span>
+        <input class="input" type="password" name="password" autocomplete="current-password" required>
+      </label>
+      <button class="btn btn-primary btn-block" type="submit">登入</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

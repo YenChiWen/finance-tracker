@@ -1,0 +1,22 @@
+{# 一筆貸款（列表用）：st = LoanState #}
+{% set l = st.loan %}
+<li><a class="list-row" href="/loans/{{ l.id }}" style="color:inherit">
+  <span class="icon">{{ l.icon }}</span>
+  <span class="list-main">
+    <div class="list-title">{{ l.name }} <span class="tag">{{ "借出" if l.is_lend else l.kind_label }}</span></div>
+    <div class="list-sub">
+      {{ l.counterparty ~ " · " if l.counterparty }}{{ l.rate ~ "%" if l.rate else "利率未填" }}
+      {% if st.remaining_months is not none and not st.is_closed %} · 剩 {{ st.remaining_months }} 期{% endif %}
+      {% if st.is_closed %} · 已還清{% endif %}
+    </div>
+    {% if not st.is_closed %}
+    <div style="height:6px;border-radius:3px;background:var(--border);margin-top:6px;overflow:hidden">
+      <div style="height:100%;width:{{ (st.progress * 100)|round(1) }}%;background:var(--income, #2a9d5c)"></div>
+    </div>
+    {% endif %}
+  </span>
+  <span style="text-align:right">
+    <div class="list-amount {{ '' if l.is_lend else 'expense' }}">{{ fmt_int(st.balance) }}</div>
+    {% if st.next_payment and not l.is_lend %}<div class="small muted">每期約 {{ fmt_int(st.next_payment) }}</div>{% endif %}
+  </span>
+</a></li>

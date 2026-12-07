@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}分類 · 記帳本{% endblock %}
+
+{% macro cat_row(top, subs, active=True) %}
+<li class="cat-item {{ '' if active else 'inactive' }}">
+  <div class="list-row">
+    <span class="icon">{{ top.display_icon }}</span>
+    <span class="list-main">
+      <div class="list-title">{{ top.name }}</div>
+      {% set ns = namespace(n=usage.get(top.id, 0)) %}
+      {% for s in subs %}{% set ns.n = ns.n + usage.get(s.id, 0) %}{% endfor %}
+      <div class="list-sub">{{ ns.n }} 筆紀錄</div>
+    </span>
+    {% if active %}
+    <form class="row" style="gap:0" hx-post="/categories/{{ top.id }}/move" hx-swap="none">
+      <button class="btn btn-sm btn-ghost" name="direction" value="-1" aria-label="往上">↑</button>
+      <button class="btn btn-sm btn-ghost" name="direction" value="1" aria-label="往下">↓</button>
+    </form>
+    {% endif %}
+    <button class="btn btn-sm" hx-get="/categories/{{ top.id }}/edit" hx-target="#sheet-content">編輯</button>
+  </div>
+  {% if active %}
+  <div class="subchips">
+    {% for s in subs %}
+    <button class="subchip {{ '' if s.is_active else 'inactive' }}" style="border:0;cursor:pointer"
+            hx-get="/categories/{{ s.id }}/edit" hx-target="#sheet-content">{{ s.name }}</button>
+    {% endfor %}
+    <button class="subchip" style="border:1px dashed var(--border);background:none;cursor:pointer;color:var(--muted)"
+            hx-get="/categories/new?kind={{ kind }}&parent={{ top.id }}" hx-target="#sheet-content">＋ 子分類</button>
+  </div>
+  {% endif %}
+</li>
+{% endmacro %}
+
+{% block content %}
+<div class="stack">
+  <a class="small back-link" href="/settings">‹ 設定</a>
+  <div class="row">
+    <h1>分類</h1>
+    <div class="spacer"></div>
+    <button class="btn btn-primary btn-sm" hx-get="/categories/new?kind={{ kind }}" hx-target="#sheet-content">＋ 新增{{ kind_label }}分類</button>
+  </div>
+
+  <div class="tabs">
+    <a href="/categories?kind=expense" class="{{ 'active' if kind == 'expense' }}">支出</a>
+    <a href="/categories?kind=income" class="{{ 'active' if kind == 'income' }}">收入</a>
+  </div>
+
+  {% if active_tree %}
+  <ul class="card list">
+    {% for top, subs in active_tree %}{{ cat_row(top, subs) }}{% endfor %}
+  </ul>
+  {% else %}
+  <div class="card empty"><p>還沒有{{ kind_label }}分類</p></div>
+  {% endif %}
+
+  <p class="small muted">
+    子分類是選填的：想記得更細（例如「飲食」底下分「早餐」「咖啡」）再加就好。
+    記帳時先選大分類，有子分類的話會再出現一排讓你選。
+  </p>
+
+  {% if inactive_tree %}
+  <div class="section-title"><h3>已停用</h3><span class="small muted">不會出現在記帳選單，歷史紀錄保留</span></div>
+  <ul class="card list">
+    {% for top, subs in inactive_tree %}{{ cat_row(top, subs, False) }}{% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if can_reset %}
+  <div class="card card-pad">
+    <div class="row">
+      <span class="list-main small">還沒有任何記帳紀錄，可以一鍵換成精簡的預設分類。</span>
+      <button class="btn btn-sm" hx-post="/categories/reset" hx-confirm="目前所有分類都會被換掉，確定嗎？">重設分類</button>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

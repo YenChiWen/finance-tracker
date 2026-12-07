@@ -1,0 +1,25 @@
+<div class="sheet-head">
+  <h2>📈 {{ date.month }}/{{ date.day }} 股價</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+<form class="sheet-body" method="post" action="/reports/balance/prices" hx-post="/reports/balance/prices" hx-target="#sheet-content">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <input type="hidden" name="date" value="{{ date.isoformat() }}">
+  <p class="small muted" style="margin:0">
+    {{ date.year }}/{{ date.month }}/{{ date.day }} 持有的股票。改過的股價會存成這一天的股價，用來算這個月底的市值。
+  </p>
+  {% if not holdings %}
+  <p class="muted">這天沒有持股。</p>
+  {% endif %}
+  {% for h in holdings %}
+  <label class="field">
+    <span class="label">{{ h.symbol }} {{ h.name }} · {{ "{:,}".format(h.shares) }} 股</span>
+    <input class="input" name="price_{{ h.symbol }}" value="{{ values.get(h.symbol, fmt_price(h.price) if h.price is not none else '') }}"
+           inputmode="decimal" autocomplete="off" placeholder="沒有股價（以成本計）">
+    <div class="hint">
+      {% if h.price_date %}目前用 {{ h.price_date.year }}/{{ h.price_date.month }}/{{ h.price_date.day }} 的股價{% if h.value is not none %}，市值 {{ h.value|money }}{% endif %}{% else %}還沒有股價{% endif %}
+    </div>
+  </label>
+  {% endfor %}
+  {% if holdings %}<button type="submit" class="btn btn-primary btn-block">儲存</button>{% endif %}
+</form>

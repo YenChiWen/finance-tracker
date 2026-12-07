@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111317" media="(prefers-color-scheme: dark)">
+  <title>{% block title %}記帳{% endblock %}</title>
+  <link rel="stylesheet" href="{{ static_url('app.css') }}">
+  <script src="/static/vendor/htmx-1.9.12.min.js" defer></script>
+  <script src="{{ static_url('app.js') }}" defer></script>
+</head>
+<body {% block body_attrs %}{% endblock %}>
+  {% if demo_mode %}
+  <div style="background:#f5a524;color:#1c1e24;text-align:center;font-size:.85rem;font-weight:600;padding:6px 12px">
+    🧪 示範模式：這裡的資料都是假的，存放在 data/demo.db，和你真正的帳完全分開
+  </div>
+  {% endif %}
+  {% if user %}
+  {% set nav_items, nav_active = nav_for(user, request) %}
+  <header class="topbar">
+    <div class="container">
+      <a class="brand" href="/transactions">記帳本</a>
+      <nav class="topnav">
+        {% for item in nav_items %}
+        <a href="{{ item.href }}" class="{{ 'active' if item.key == nav_active }}">{{ item.label }}</a>
+        {% endfor %}
+      </nav>
+      <div class="spacer"></div>
+      <a class="gear {{ 'active' if nav_active == 'settings' }}" href="/settings" aria-label="設定" title="設定">⚙️</a>
+    </div>
+  </header>
+  {% endif %}
+
+  {% block body %}
+  <main class="container {% block main_class %}{% endblock %}">
+    {% block content %}{% endblock %}
+  </main>
+  {% endblock %}
+
+  {% if user and nav_items %}
+  {# 手機底部：超過 5 個時放前 4 個，其餘收進「更多」 #}
+  {% set direct = nav_items if nav_items|length <= 5 else nav_items[:4] %}
+  {% set extra = [] if nav_items|length <= 5 else nav_items[4:] %}
+  <nav class="bottomnav">
+    {% for item in direct %}
+    <a href="{{ item.href }}" class="{{ 'active' if item.key == nav_active }}">
+      <span class="ico">{{ item.icon }}</span>{{ item.label }}
+    </a>
+    {% endfor %}
+    {% if extra %}
+    <details class="nav-more">
+      <summary class="{{ 'active' if extra|selectattr('key', 'equalto', nav_active)|list }}"><span class="ico">⋯</span>更多</summary>
+      <div class="nav-more-menu">
+        {% for item in extra %}
+        <a href="{{ item.href }}" class="{{ 'active' if item.key == nav_active }}"><span>{{ item.icon }}</span> {{ item.label }}</a>
+        {% endfor %}
+      </div>
+    </details>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% if user %}
+
+  <dialog class="sheet" id="sheet">
+    <div id="sheet-content"></div>
+  </dialog>
+  {% endif %}
+</body>
+</html>

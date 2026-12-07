@@ -1,0 +1,28 @@
+{# 一筆交易。需要 t、month_str、view、day #}
+<li>
+  {% set edit_url = "/transactions/" ~ t.id ~ "/edit?month=" ~ month_str ~ "&view=" ~ view ~ "&day=" ~ day.isoformat() %}
+  <a class="list-row" href="{{ edit_url }}" hx-get="{{ edit_url }}" hx-target="#sheet-content">
+    {% if t.type == "adjustment" %}
+      <span class="icon">📊</span>
+      <span class="list-main">
+        <div class="list-title">{{ t.note or "價值調整" }}</div>
+        <div class="list-sub">價值調整 · {{ t.account.name }}</div>
+      </span>
+      <span class="list-amount {{ 'income' if t.amount > 0 else 'expense' }}">{{ "+" if t.amount > 0 }}{{ t.amount|money }}</span>
+    {% elif t.type == "transfer" %}
+      <span class="icon">🔁</span>
+      <span class="list-main">
+        <div class="list-title">{{ t.note or "轉帳" }}</div>
+        <div class="list-sub">{{ t.account.name }} → {{ t.to_account.name }}</div>
+      </span>
+      <span class="list-amount muted">{{ t.amount|money }}</span>
+    {% else %}
+      <span class="icon {{ t.type }}">{{ t.category.display_icon }}</span>
+      <span class="list-main">
+        <div class="list-title">{{ t.note or t.category.name }}</div>
+        <div class="list-sub">{{ t.category.full_name if t.note else (t.category.parent.name if t.category.parent else "") }}{{ " · " if (t.note or t.category.parent) }}{{ t.account.name }}</div>
+      </span>
+      <span class="list-amount {{ t.type }}">{{ "-" if t.type == "expense" else "+" }}{{ t.amount|money }}</span>
+    {% endif %}
+  </a>
+</li>

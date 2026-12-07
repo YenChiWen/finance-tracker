@@ -1,0 +1,9 @@
+{# 整頁的股票表單：沒有 JavaScript、或從連結直接打開時使用 #}
+{% extends "base.html" %}
+{% block title %}股票 · 記帳本{% endblock %}
+{% block body_attrs %}data-page="sheet"{% endblock %}
+{% block content %}
+<div class="card">
+  {% with fullpage=True %}{% include "partials/stock_sheet.html" %}{% endwith %}
+</div>
+{% endblock %}

@@ -1,0 +1,29 @@
+<div class="sheet-head">
+  <h2>{{ acc.icon }} {{ acc.name }} · {{ date.month }}/{{ date.day }} 對帳</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+<form class="sheet-body" method="post" action="/reports/balance/reconcile" hx-post="/reports/balance/reconcile" hx-target="#sheet-content">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <input type="hidden" name="account_id" value="{{ acc.id }}">
+  <input type="hidden" name="date" value="{{ date.isoformat() }}">
+  <p class="small muted" style="margin:0">
+    依明細計算，{{ date.year }}/{{ date.month }}/{{ date.day }} 結束時{{ "還欠" if is_card else "餘額" }}
+    <b>{{ shown|money }}</b>{% if entry %}（已含一筆對帳調整 {{ "+" if entry.amount > 0 }}{{ entry.amount|money }}）{% endif %}。
+  </p>
+  <label class="field">
+    <span class="label">實際{{ "未繳金額" if is_card else "餘額" }}</span>
+    <input class="input" name="value" value="{{ value }}" inputmode="numeric" required autocomplete="off" autofocus>
+    <div class="hint">
+      填{{ "帳單上還沒繳的金額" if is_card else "對帳單或網銀上的餘額" }}。差額會在這天記一筆「月底對帳調整」，
+      不算收入或支出；之後的月份會接著這個金額計算。
+    </div>
+  </label>
+  <label class="field">
+    <span class="label">備註（選填）</span>
+    <input class="input" name="note" value="{{ note }}" autocomplete="off">
+  </label>
+  <button type="submit" class="btn btn-primary btn-block">調整</button>
+  {% if entry %}
+  <p class="small muted" style="margin:8px 0 0">要取消調整，把金額改回不含調整的數字（{{ (shown - (-entry.amount if is_card else entry.amount))|money }}）即可。</p>
+  {% endif %}
+</form>

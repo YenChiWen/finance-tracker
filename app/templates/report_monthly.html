@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}{{ report.year }} 年 {{ report.month }} 月現金流量 · 記帳本{% endblock %}
+
+{% macro breakdown(lines, total, kind) %}
+{% if lines %}
+<ul class="card list">
+  {% for line in lines %}
+  {% set pct = (line.amount / total * 100) if total else 0 %}
+  <li>
+    <a class="bar-row" href="{{ line.href or '/transactions?month=' ~ month_str ~ '&category=' ~ line.category.id }}" style="color:inherit">
+      <span class="icon sm {{ kind }}">{{ line.category.display_icon }}</span>
+      <span class="name"><span>{{ line.category.name }}</span><span class="muted small">{{ pct|round(0)|int }}%</span></span>
+      <span class="num" style="font-weight:600">{{ line.amount|money }}</span>
+      <span class="bar {{ kind }}"><span style="width: {{ pct }}%"></span></span>
+      {% set subs = line.children | selectattr("category.parent_id") | list %}
+      {% if subs %}
+      <span class="sub-lines">
+        {% for c in line.children %}
+        <span>{{ c.category.name if c.category.parent_id else "未細分" }} {{ c.amount|money }}</span>
+        {% endfor %}
+      </span>
+      {% endif %}
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="card empty small">沒有紀錄</div>
+{% endif %}
+{% endmacro %}
+
+{% block content %}
+<div class="stack">
+  {% set year = report.year %}{% set month = report.month %}{% set active = "monthly" %}
+  {% include "partials/report_tabs.html" %}
+
+  <div class="month-switch">
+    <a href="/reports/monthly?month={{ prev_month }}" aria-label="上個月">‹</a>
+    <span class="label">{{ report.year }} 年 {{ report.month }} 月</span>
+    <a href="/reports/monthly?month={{ next_month }}" aria-label="下個月">›</a>
+  </div>
+
+  <div class="card stats">
+    <div><div class="k">收入（流入）</div><div class="v income">{{ report.income_total|money }}</div></div>
+    <div><div class="k">支出（流出）</div><div class="v expense">{{ report.expense_total|money }}</div></div>
+    <div><div class="k">淨現金流</div><div class="v {{ 'expense' if report.net < 0 }}">{{ report.net|money }}</div></div>
+  </div>
+
+  <div>
+    <div class="section-title"><span class="pill income">現金流入（收入）</span><span class="small muted num">{{ report.income_total|money }}</span></div>
+    {{ breakdown(report.income_lines, report.income_total, "income") }}
+  </div>
+
+  <div>
+    <div class="section-title"><span class="pill expense">現金流出（支出）</span><span class="small muted">點分類看明細</span></div>
+    {{ breakdown(report.expense_lines, report.expense_total, "expense") }}
+  </div>
+
+  <div>
+    <div class="section-title"><span class="pill">財務與投資活動</span><span class="small muted">不算收支，但錢有進出帳戶</span></div>
+    <ul class="card list">
+      {% for l in cf.lines %}
+      <li>
+        <a class="list-row" {% if l.href %}href="{{ l.href }}"{% endif %} style="color:inherit">
+          <span class="icon sm">{{ l.icon }}</span>
+          <span class="list-main"><div class="list-title">{{ l.label }}</div></span>
+          <span class="list-amount num {{ 'expense' if l.amount < 0 else 'income' }}">{{ "+" if l.amount > 0 }}{{ l.amount|money }}</span>
+        </a>
+      </li>
+      {% else %}
+      <li class="empty small">這個月沒有</li>
+      {% endfor %}
+    </ul>
+    <div class="card cf-recon">
+      <div><span>收支淨額</span><span class="num">{{ report.net|money }}</span></div>
+      <div><span>＋ 財務與投資活動</span><span class="num">{{ cf.total|money }}</span></div>
+      <div class="eq"><b>帳戶現金實際增減</b><b class="num {{ 'expense' if cf.cash_change < 0 else 'income' }}">{{ "+" if cf.cash_change > 0 }}{{ cf.cash_change|money }}</b></div>
+      <p class="small muted">帳戶現金＝現金、銀行、電子支付，減掉信用卡欠款。</p>
+    </div>
+  </div>
+
+  <div>
+    <div class="section-title"><h3>月底帳戶餘額</h3><a class="small" href="/reports/balance?year={{ report.year }}">看資產負債表 ›</a></div>
+    <ul class="card list">
+      {% for acc, start, end in report.balances %}
+      <li>
+        <a class="list-row" href="/accounts/{{ acc.id }}/statement?month={{ month_str }}">
+          <span class="icon sm">{{ acc.icon }}</span>
+          <span class="list-main"><div class="list-title">{{ acc.name }}</div></span>
+          <span class="num small {{ 'expense' if end - start < 0 else 'income' if end - start > 0 else 'muted' }}">
+            {{ "+" if end - start > 0 }}{{ (end - start)|money if end != start else "" }}
+          </span>
+          <span class="list-amount num {{ 'expense' if end < 0 }}">{{ end|money }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
+{% endblock %}

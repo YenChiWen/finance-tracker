@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}{{ p.name }} · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <a class="small back-link" href="/properties">‹ 不動產</a>
+  <div class="row">
+    <span class="icon">{{ st.icon }}</span>
+    <h1 class="list-main">{{ p.name }} <span class="tag">{{ st.kind_label }}</span>{% if st.is_sold %} <span class="tag">已出售</span>{% endif %}</h1>
+    <a class="btn btn-sm" href="/properties/{{ p.id }}/edit" hx-get="/properties/{{ p.id }}/edit" hx-target="#sheet-content">編輯</a>
+    {% if not st.is_sold %}
+    <a class="btn btn-primary btn-sm" href="/properties/{{ p.id }}/value" hx-get="/properties/{{ p.id }}/value" hx-target="#sheet-content">更新估價</a>
+    {% endif %}
+  </div>
+
+  {% if st.is_sold %}
+  <div class="card stats" style="grid-template-columns:repeat(2,1fr)">
+    <div><div class="k">淨售價</div><div class="v">{{ fmt_int(st.net_sale) }}</div></div>
+    <div><div class="k">已實現損益</div><div class="v {{ 'income' if st.realized > 0 else 'expense' if st.realized < 0 }}">{{ fmt_int(st.realized, True) }}</div></div>
+  </div>
+  <p class="small muted">{{ p.sold_date.year }}/{{ p.sold_date.month }}/{{ p.sold_date.day }} 以 {{ fmt_int(p.sale_price) }} 出售{% if p.sale_costs %}，費用 {{ fmt_int(p.sale_costs) }}{% endif %}{% if p.sale_account %}，存入 {{ p.sale_account.name }}{% endif %} ·
+    <a href="/properties/{{ p.id }}/sell" hx-get="/properties/{{ p.id }}/sell" hx-target="#sheet-content">修改</a> ·
+    <a href="#" hx-post="/properties/{{ p.id }}/unsell" hx-confirm="取消出售紀錄？">取消出售</a></p>
+  {% else %}
+  <div class="card stats" style="grid-template-columns:repeat(2,1fr)">
+    <div><div class="k">目前價值</div><div class="v">{{ fmt_int(st.value) }}</div></div>
+    <div><div class="k">增值</div><div class="v {{ 'income' if st.unrealized > 0 else 'expense' if st.unrealized < 0 }}">{{ fmt_int(st.unrealized, True) }}<span style="font-size:.8em">（{{ fmt_pct(st.unrealized_pct) }}）</span></div></div>
+    <div style="border-left:0;border-top:1px solid var(--border)"><div class="k">房貸餘額</div><div class="v expense">{{ fmt_int(st.loan_balance) }}</div></div>
+    <div style="border-top:1px solid var(--border)"><div class="k">淨值</div><div class="v">{{ fmt_int(st.equity) }}</div></div>
+  </div>
+  {% if st.ltv %}<p class="small muted" style="margin-top:-4px">貸款成數 {{ st.ltv|round(1) }}%（房貸餘額 ÷ 目前價值）</p>{% endif %}
+  {% endif %}
+
+  <p class="small muted">
+    {{ p.date.year }}/{{ p.date.month }}/{{ p.date.day }} 購入 {{ fmt_int(p.price) }}{% if p.costs %} + 費用 {{ fmt_int(p.costs) }}{% endif %} = 總成本 {{ fmt_int(st.cost) }}
+    {% if p.pay_account %} · 從 {{ p.pay_account.name }} 付款{% endif %}
+    {% if p.address %}<br>{{ p.address }}{% endif %}
+    {% if p.note %}<br>{{ p.note }}{% endif %}
+  </p>
+
+  <div>
+    <div class="section-title"><h3>貸款</h3>
+      <a class="small" href="/loans/new?kind=mortgage&property_id={{ p.id }}" hx-get="/loans/new?kind=mortgage&property_id={{ p.id }}" hx-target="#sheet-content">＋ 房貸</a></div>
+    {% if loans %}
+    <ul class="card list">{% for st in loans %}{% include "partials/loan_row.html" %}{% endfor %}</ul>
+    {% else %}
+    <div class="card card-pad small muted">沒有指定這筆不動產當擔保的貸款。</div>
+    {% endif %}
+  </div>
+
+  <div>
+    <div class="section-title"><h3>估價紀錄</h3></div>
+    <ul class="card list">
+      {% for v in values %}
+      <li><div class="list-row" style="cursor:default">
+        <span class="icon sm">📝</span>
+        <span class="list-main">
+          <div class="list-title">{{ v.date.year }}/{{ v.date.month }}/{{ v.date.day }}{{ " · " ~ v.note if v.note }}</div>
+          {% set diff = v.value - st.cost %}
+          <div class="list-sub">比成本 {{ fmt_int(diff, True) }}</div>
+        </span>
+        <span class="list-amount">{{ fmt_int(v.value) }}</span>
+        <button class="btn btn-sm btn-ghost" hx-post="/properties/values/{{ v.id }}/delete" hx-confirm="刪除這筆估價？" aria-label="刪除">✕</button>
+      </div></li>
+      {% endfor %}
+      <li><div class="list-row" style="cursor:default">
+        <span class="icon sm">🔑</span>
+        <span class="list-main"><div class="list-title">{{ p.date.year }}/{{ p.date.month }}/{{ p.date.day }} · 購入</div></span>
+        <span class="list-amount">{{ fmt_int(p.price) }}</span>
+      </div></li>
+    </ul>
+  </div>
+
+  {% if not st.is_sold %}
+  <a class="btn btn-block" href="/properties/{{ p.id }}/sell" hx-get="/properties/{{ p.id }}/sell" hx-target="#sheet-content">記下出售</a>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,28 @@
+<div class="sheet-head">
+  <h2>刪除「{{ cat.name }}」</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+<form class="sheet-body" hx-post="/categories/{{ cat.id }}/delete" hx-target="#sheet-content">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+  {% if children %}
+  <p>底下的子分類（{{ children|map(attribute="name")|join("、") }}）也會一起刪除。</p>
+  {% endif %}
+
+  {% if used %}
+  <p>有 <strong>{{ used }}</strong> 筆紀錄使用這個分類，請選擇要把它們移到哪裡：</p>
+  <select class="input" name="move_to" required>
+    <option value="">選擇分類</option>
+    {% for c in targets %}
+    <option value="{{ c.id }}">{{ c.display_icon }} {{ c.full_name }}</option>
+    {% endfor %}
+  </select>
+  {% else %}
+  <p class="muted">沒有任何紀錄使用這個分類，可以直接刪除。</p>
+  {% endif %}
+
+  <div class="row">
+    <button type="button" class="btn list-main" hx-get="/categories/{{ cat.id }}/edit" hx-target="#sheet-content">返回</button>
+    <button type="submit" class="btn btn-primary list-main" style="background:var(--expense);border-color:var(--expense)">確定刪除</button>
+  </div>
+</form>

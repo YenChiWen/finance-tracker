@@ -1,0 +1,9 @@
+<form method="get" action="/stocks/search" class="row" style="gap:8px">
+  <input class="input" name="q" value="{{ q or '' }}" placeholder="輸入代號或名稱，例如 2330 或 台積" list="all-stock-symbols"
+         autocomplete="off" autocapitalize="characters">
+  <datalist id="all-stock-symbols">
+    {% for h in all_symbols or hits or [] %}<option value="{{ h.symbol }}">{{ h.name }}</option>{% endfor %}
+  </datalist>
+  {% if view %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
+  <button class="btn" type="submit" style="flex:none">查詢</button>
+</form>

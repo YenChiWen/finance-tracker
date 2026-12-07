@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ acc.name }} 明細 · 記帳本{% endblock %}
+{# 存摺式明細。信用卡、貸款這類負債帳戶的餘額顯示成「尚欠」（正數） #}
+{% macro bal(v) %}{% if liability %}<span class="{{ 'expense' if v < 0 }}">{{ (-v)|money }}</span>{% else %}<span class="{{ 'expense' if v < 0 }}">{{ v|money }}</span>{% endif %}{% endmacro %}
+{% block content %}
+<div class="stack">
+  <a class="small back-link" href="/accounts">‹ 帳戶</a>
+  <div class="row">
+    <h1>{{ acc.icon }} {{ acc.name }}</h1>
+    <div class="spacer"></div>
+    <a class="btn btn-sm" href="/accounts/{{ acc.id }}/edit">編輯帳戶</a>
+  </div>
+
+  <div class="row month-nav">
+    <a class="btn btn-sm btn-ghost" href="?month={{ prev_month }}">‹</a>
+    <strong>{{ year }} 年 {{ month }} 月</strong>
+    <a class="btn btn-sm btn-ghost" href="?month={{ next_month }}">›</a>
+  </div>
+
+  <div class="card stats">
+    <div><div class="k">{{ "上期尚欠" if liability else "期初餘額" }}</div><div class="v">{{ bal(st.opening) }}</div></div>
+    <div><div class="k">{{ "繳款／退款" if is_card else "存入" }}</div><div class="v income">{{ st.deposits|money }}</div></div>
+    <div><div class="k">{{ "刷卡" if is_card else "支出" }}</div><div class="v expense">{{ st.withdrawals|money }}</div></div>
+    <div><div class="k">{{ "月底尚欠" if liability else "月底餘額" }}</div><div class="v">{{ bal(st.closing) }}</div></div>
+  </div>
+
+  {% if st.entries %}
+  <ul class="card list statement">
+    {% for e in st.entries %}
+    {% if loop.first or e.date != st.entries[loop.index0 - 1].date %}
+    <li class="list-group-head small muted">{{ e.date.month }}/{{ e.date.day }}（{{ "一二三四五六日"[e.date.weekday()] }}）</li>
+    {% endif %}
+    <li>
+      <a class="list-row" href="{{ e.href }}" {% if e.sheet %}hx-get="{{ e.href }}" hx-target="#sheet-content"{% endif %}>
+        <span class="list-main">
+          <div class="list-title">{{ e.title }}</div>
+          <div class="list-sub">{{ e.sub }}</div>
+        </span>
+        <span class="list-amount num">
+          <span class="{{ 'income' if e.amount > 0 else 'expense' }}">{{ "+" if e.amount > 0 }}{{ e.amount|money }}</span>
+          <span class="small muted">{{ "尚欠 " if liability else "餘額 " }}{{ ((-e.balance) if liability else e.balance)|money }}</span>
+        </span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="card empty small">這個月沒有進出</div>
+  {% endif %}
+</div>
+{% endblock %}

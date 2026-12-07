@@ -1,0 +1,7 @@
+{# 報表分頁。需要 active（overview / monthly / yearly / balance）與 year #}
+<div class="tabs">
+  <a href="/reports/overview" class="{{ 'active' if active == 'overview' }}">總覽</a>
+  <a href="/reports/monthly{{ '?month=%04d-%02d' % (year, month) if month else '' }}" class="{{ 'active' if active == 'monthly' }}">月現金流量</a>
+  <a href="/reports/yearly?year={{ year }}" class="{{ 'active' if active == 'yearly' }}">年現金流量</a>
+  <a href="/reports/balance?year={{ year }}" class="{{ 'active' if active == 'balance' }}">資產負債表</a>
+</div>

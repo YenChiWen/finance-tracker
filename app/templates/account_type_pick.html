@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}新增帳戶 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="row">
+    <a href="/accounts" class="btn btn-sm btn-ghost">‹ 帳戶</a>
+  </div>
+  <h1>要新增哪一種帳戶？</h1>
+  <div class="type-grid">
+    {% for t, icon, label, desc in types %}
+    <a class="card type-tile" href="/accounts/new?type={{ t.value }}">
+      <span class="e">{{ icon }}</span>
+      <strong>{{ label }}</strong>
+      <span class="d">{{ desc }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

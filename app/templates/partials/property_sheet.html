@@ -1,0 +1,80 @@
+{% set editing = prop is not none %}
+{% set action = "/properties/" ~ prop.id if editing else "/properties" %}
+<div class="sheet-head">
+  <h2>{{ "編輯不動產" if editing else "新增不動產" }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+<form class="prop-form sheet-body" method="post" action="{{ action }}"
+      {% if not fullpage %}hx-post="{{ action }}" hx-target="#sheet-content"{% endif %}>
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <div class="seg">
+    {% for key, (label, icon) in kinds.items() %}
+    <input type="radio" name="kind" id="pk-{{ key }}" value="{{ key }}" {% if form.kind == key %}checked{% endif %}>
+    <label for="pk-{{ key }}" style="font-size:.85rem">{{ icon }} {{ label }}</label>
+    {% endfor %}
+  </div>
+  <label class="field">
+    <span class="label">名稱</span>
+    <input class="input" name="name" value="{{ form.name }}" placeholder="例如：信義區的家" autocomplete="off" required>
+  </label>
+  <label class="field">
+    <span class="label">地址（選填）</span>
+    <input class="input" name="address" value="{{ form.address }}" autocomplete="off">
+  </label>
+  <div class="grid2">
+    <label class="field">
+      <span class="label">購入價</span>
+      <input class="input" name="price" value="{{ form.price }}" inputmode="numeric" autocomplete="off" required>
+    </label>
+    <label class="field">
+      <span class="label">購入費用（選填）</span>
+      <input class="input" name="costs" value="{{ form.costs }}" inputmode="numeric" placeholder="契稅、代書、仲介" autocomplete="off">
+    </label>
+    <label class="field">
+      <span class="label">購入日期</span>
+      <input class="input" type="date" name="date" value="{{ form.date }}" required>
+    </label>
+  </div>
+  <div class="hint">購入價 + 購入費用 = 總成本，用來算增值多少。房貸請到「貸款」新增，並選這筆不動產當擔保。</div>
+
+  <label class="row small" style="gap:8px">
+    <input type="checkbox" name="existing" value="1" {% if form.existing %}checked{% endif %}>
+    <span>開始記帳前就有了：錢不經過我的帳戶</span>
+  </label>
+  <div class="field" data-existing="0">
+    <span class="label">從哪個帳戶付（自備款 + 房貸撥款都從這裡付給賣方）</span>
+    <div class="chips scroll">
+      {% for a in accounts %}
+      <input type="radio" name="pay_account_id" id="ppa-{{ a.id }}" value="{{ a.id }}" {% if form.pay_account_id == a.id %}checked{% endif %}>
+      <label class="chip" for="ppa-{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  <label class="field">
+    <span class="label">備註（選填）</span>
+    <input class="input" name="note" value="{{ form.note }}" autocomplete="off">
+  </label>
+  <button type="submit" class="btn btn-primary btn-block">{{ "儲存" if editing else "新增" }}</button>
+</form>
+<script>
+  (() => {
+    const f = document.querySelector(".prop-form");
+    const sync = () => {
+      const ex = f.querySelector("input[name=existing]").checked ? "1" : "0";
+      f.querySelectorAll("[data-existing]").forEach((el) => {
+        const show = el.dataset.existing === ex;
+        el.classList.toggle("hidden", !show);
+        el.querySelectorAll("input").forEach((i) => (i.disabled = !show));
+      });
+    };
+    f.addEventListener("change", sync);
+    sync();
+  })();
+</script>
+{% if editing %}
+<form class="sheet-body" style="padding-top:0" method="post" action="/properties/{{ prop.id }}/delete"
+      {% if fullpage %}onsubmit="return confirm('刪除這筆不動產和所有估價紀錄？');"
+      {% else %}hx-post="/properties/{{ prop.id }}/delete" hx-confirm="刪除這筆不動產和所有估價紀錄？"{% endif %}>
+  <button type="submit" class="btn btn-block btn-danger">刪除這筆不動產</button>
+</form>
+{% endif %}

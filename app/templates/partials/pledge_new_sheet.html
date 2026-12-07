@@ -1,0 +1,87 @@
+<div class="sheet-head">
+  <h2>新增質押</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+<form class="sheet-body pledge-form" method="post" action="/stocks/pledges" hx-post="/stocks/pledges" hx-target="#sheet-content">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  {% if not holdings %}
+  <div class="alert">目前沒有可以質押的持股（已經全部質押中，或還沒有持股）。</div>
+  {% else %}
+  <label class="field">
+    <span class="label">要質押的股票</span>
+    <select class="input" name="holding" required>
+      {% for h in holdings %}
+      <option value="{{ h.key }}" data-free="{{ h.free }}" data-price="{{ h.price }}" data-acct-loan="{{ h.acct_principal }}" data-acct-value="{{ h.acct_collateral }}" data-acct="{{ h.account }}" {% if form.holding == h.key %}selected{% endif %}>
+        {{ h.symbol }} {{ h.name }} · {{ h.account }}（可質押 {{ "{:,}".format(h.free) }} 股）
+      </option>
+      {% endfor %}
+    </select>
+  </label>
+  <div class="grid2">
+    <label class="field">
+      <span class="label">質押股數</span>
+      <input class="input" name="shares" value="{{ form.shares }}" inputmode="numeric" required autocomplete="off">
+    </label>
+    <label class="field">
+      <span class="label">借款金額</span>
+      <input class="input" name="principal" value="{{ form.principal }}" inputmode="numeric" required autocomplete="off">
+    </label>
+  </div>
+  <div class="hint" data-pledge-preview></div>
+  <div class="grid2">
+    <label class="field">
+      <span class="label">年利率（%）</span>
+      <input class="input" name="rate" value="{{ form.rate }}" inputmode="decimal" placeholder="例如 2.5" autocomplete="off">
+    </label>
+    <label class="field">
+      <span class="label">借款對象（選填）</span>
+      <input class="input" name="lender" value="{{ form.lender }}" placeholder="例如 玉山證券" autocomplete="off">
+    </label>
+  </div>
+  <div class="field">
+    <span class="label">借款撥入的帳戶</span>
+    <div class="chips scroll">
+      {% for a in banks %}
+      <input type="radio" name="loan_account_id" id="pl-{{ a.id }}" value="{{ a.id }}" {% if form.loan_account_id == a.id %}checked{% endif %}>
+      <label class="chip" for="pl-{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  <label class="field">
+    <span class="label">日期</span>
+    <input class="input" type="date" name="date" value="{{ form.date }}" required>
+  </label>
+  <label class="field">
+    <span class="label">備註（選填）</span>
+    <input class="input" name="note" value="{{ form.note }}" autocomplete="off">
+  </label>
+  <p class="hint">質押中的股數仍是你的持股（算市值、領股利），但不能賣；要賣請先「解除擔保」。借款不算收入，列為負債；之後付的利息算支出。</p>
+  <button class="btn btn-primary btn-block" type="submit">建立質押</button>
+  {% endif %}
+</form>
+<script>
+  (() => {
+    const f = document.querySelector(".pledge-form");
+    if (!f || !f.holding) return;
+    const out = f.querySelector("[data-pledge-preview]");
+    const num = (el) => parseFloat((el.value || "").replace(/,/g, ""));
+    const update = () => {
+      const opt = f.holding.selectedOptions[0];
+      const free = Number(opt.dataset.free), price = parseFloat(opt.dataset.price);
+      const shares = num(f.shares), loan = num(f.principal);
+      const parts = [`可質押 ${free.toLocaleString()} 股`];
+      if (price && shares) parts.push(`擔保市值約 ${Math.round(price * shares).toLocaleString()}`);
+      if (price && shares && loan) {
+        // 券商看整戶：這個證券戶原本的質押也要一起算
+        const accLoan = Number(opt.dataset.acctLoan) || 0, accValue = parseFloat(opt.dataset.acctValue) || 0;
+        const ratio = (accValue + price * shares) / (accLoan + loan) * 100;
+        const label = accLoan ? `${opt.dataset.acct} 整戶維持率約` : "維持率約";
+        parts.push(`${label} ${ratio.toFixed(0)}%` + (ratio < 130 ? "（低於 130%，可能被追繳）" : ratio < 166 ? "（偏低）" : ""));
+      }
+      out.textContent = parts.join(" · ");
+    };
+    f.addEventListener("input", update);
+    f.addEventListener("change", update);
+    update();
+  })();
+</script>

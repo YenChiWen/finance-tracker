@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}帳戶 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <a class="small back-link" href="/settings">‹ 設定</a>
+  <div class="row">
+    <h1>帳戶</h1>
+    <div class="spacer"></div>
+    <a class="btn btn-primary btn-sm" href="/accounts/new">＋ 新增帳戶</a>
+  </div>
+
+  <div class="card stats">
+    <div><div class="k">帳戶合計</div><div class="v {{ 'expense' if net < 0 }}">{{ net|money }}</div></div>
+    <div><div class="k">帳戶資產</div><div class="v income">{{ assets|money }}</div></div>
+    <div><div class="k">帳戶負債</div><div class="v expense">{{ debts|money }}</div></div>
+  </div>
+  <p class="small muted">按住 ⋮⋮ 拖曳可以調整順序，資產負債表也會照這個順序。</p>
+  <a class="small muted module-hint" href="/reports/overview">只算這裡的帳戶；含股票、外幣、不動產、貸款的淨值請看財務總覽 ›</a>
+
+  {% if not groups %}
+  <div class="card empty">
+    <div class="big">🏦</div>
+    <p>還沒有帳戶。先新增你最常用的，例如「現金」或某個銀行帳戶。</p>
+    <a class="btn btn-primary" href="/accounts/new">新增帳戶</a>
+  </div>
+  {% endif %}
+
+  {% for label, items, subtotal in groups %}
+  <div>
+    <div class="section-title">
+      <h3>{{ label }}</h3>
+      <span class="small muted num">{{ subtotal }}</span>
+    </div>
+    <ul class="card list" data-sortable="/accounts/reorder">
+      {% for a in items %}
+      {% set bal = balances.get(a.id, 0) %}
+      <li data-id="{{ a.id }}">
+        <a class="list-row" href="/accounts/{{ a.id }}/statement">
+          <span class="drag-handle" title="拖曳排序" aria-label="拖曳排序">⋮⋮</span>
+          <span class="icon">{{ a.icon }}</span>
+          <span class="list-main">
+            <div class="list-title">{{ a.name }}{% if a.use_fx %} <span class="tag">外匯</span>{% endif %}{% if a.use_stock %} <span class="tag">股票</span>{% endif %}{% if a.managed %} <span class="tag">代管</span>{% endif %}</div>
+            <div class="list-sub">
+              {% if a.type == "credit_card" %}
+                {% if a.statement_day %}每月 {{ a.statement_day }} 日結帳{% endif %}{% if a.statement_day and a.due_day %} · {% endif %}{% if a.due_day %}{{ a.due_day }} 日繳款{% endif %}
+                {% if not a.statement_day and not a.due_day %}{{ a.institution }}{% endif %}
+              {% else %}{{ a.institution }}{% endif %}
+            </div>
+          </span>
+          <span class="list-amount num">
+            {% if a.type in liability_types %}
+              <span class="small muted">{{ "未繳" if a.type == "credit_card" else "尚欠" }}</span>
+              <span class="{{ 'expense' if bal < 0 }}">{{ (-bal)|money }}</span>
+            {% elif a.managed %}
+              <span class="small muted">代管，不計入</span>
+            {% elif not a.track_balance %}
+              <span class="small muted">不追蹤餘額</span>
+            {% else %}
+              <span class="{{ 'expense' if bal < 0 }}">{{ bal|money }}</span>
+            {% endif %}
+          </span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+
+  {% if inactive %}
+  <div>
+    <div class="section-title"><h3>已停用</h3></div>
+    <ul class="card list">
+      {% for a in inactive %}
+      <li class="inactive">
+        <a class="list-row" href="/accounts/{{ a.id }}/edit">
+          <span class="icon">{{ a.icon }}</span>
+          <span class="list-main"><div class="list-title">{{ a.name }}</div></span>
+          <span class="list-amount num">{{ balances.get(a.id, 0)|money if a.counts else "" }}</span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

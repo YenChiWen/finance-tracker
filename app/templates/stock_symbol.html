@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}{{ s.name or s.symbol }} · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <a class="small back-link" href="/stocks{{ vs }}">‹ 股票</a>
+  <div class="row">
+    <span class="icon" style="font-size:.72rem;font-weight:800">{{ s.symbol }}</span>
+    <h1 class="list-main">{{ s.name or s.symbol }} <span class="muted small">{{ s.symbol }}</span></h1>
+    <a class="btn btn-sm" href="/stocks/new?symbol={{ s.symbol }}" hx-get="/stocks/new?symbol={{ s.symbol }}" hx-target="#sheet-content">＋ 記一筆</a>
+  </div>
+
+  <div class="card stats" style="grid-template-columns:repeat(2,1fr)">
+    <div><div class="k">目前持有</div><div class="v">{{ "{:,}".format(s.shares) }} 股</div></div>
+    <div><div class="k">市值</div><div class="v">{{ fmt_int(s.value) if s.shares else "–" }}</div></div>
+    <div style="border-left:0;border-top:1px solid var(--border)"><div class="k">未實現損益</div><div class="v {{ 'income' if (s.unrealized or 0) > 0 else 'expense' if (s.unrealized or 0) < 0 }}">{{ fmt_int(s.unrealized, True) if s.shares else "–" }}{% if s.shares %}<span style="font-size:.8em">（{{ fmt_pct(s.unrealized_pct) }}）</span>{% endif %}</div></div>
+    <div style="border-top:1px solid var(--border)"><div class="k">已實現損益</div><div class="v {{ 'income' if s.realized > 0 else 'expense' if s.realized < 0 }}">{{ fmt_int(s.realized, True) }}</div></div>
+    <div style="border-left:0;border-top:1px solid var(--border)"><div class="k">累計現金股利</div><div class="v income">{{ fmt_int(s.dividends) }}</div></div>
+    <div style="border-top:1px solid var(--border)"><div class="k">總報酬</div><div class="v {{ 'income' if s.total_return > 0 else 'expense' if s.total_return < 0 }}">{{ fmt_int(s.total_return, True) }}<span style="font-size:.8em">（{{ fmt_pct(s.total_return_pct) }}）</span></div></div>
+  </div>
+  <p class="small muted" style="margin-top:6px">
+    累計買進 {{ "{:,}".format(s.bought_shares) }} 股、賣出 {{ "{:,}".format(s.sold_shares) }} 股 ·
+    股價 {{ fmt_price(s.price) }}{% if s.price_date %}（{{ s.price_date.year }}/{{ s.price_date.month }}/{{ s.price_date.day }}）{% endif %}
+    · <a href="/stocks/price?symbol={{ s.symbol }}" hx-get="/stocks/price?symbol={{ s.symbol }}" hx-target="#sheet-content">更新股價</a>
+  </p>
+
+  {% if s.positions %}
+  <div>
+    <div class="section-title"><h3>各交割帳戶持股</h3></div>
+    <ul class="card list">
+      {% for p in s.positions %}
+      <li><div class="list-row" style="cursor:default">
+        <span class="icon sm">{{ p.account.icon }}</span>
+        <span class="list-main">
+          <div class="list-title">{{ p.account.name }}</div>
+          <div class="list-sub" style="white-space:normal">{{ "{:,}".format(p.holding.shares) }} 股 · 平均成本 {{ fmt_price(p.holding.avg_cost) }} · 損益平衡 {{ fmt_price(p.break_even) }}</div>
+        </span>
+        <span class="list-amount">{{ fmt_int(p.value) }}</span>
+      </div></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if pledge_states %}
+  <div>
+    <div class="section-title"><h3>質押</h3>
+      <a class="small" href="/stocks/pledges/new?symbol={{ s.symbol }}" hx-get="/stocks/pledges/new?symbol={{ s.symbol }}" hx-target="#sheet-content">＋ 質押</a></div>
+    <ul class="card list">
+      {% for st in pledge_states %}
+      <li><a class="list-row" href="/stocks/pledges/{{ st.pledge.id }}" hx-get="/stocks/pledges/{{ st.pledge.id }}" hx-target="#sheet-content">
+        <span class="icon sm">{{ "🔓" if st.is_closed else "🔒" }}</span>
+        <span class="list-main">
+          <div class="list-title">{{ "已結清" if st.is_closed else "{:,} 股質押中".format(st.shares) }}</div>
+          <div class="list-sub">{{ st.pledge.date.year }}/{{ st.pledge.date.month }}/{{ st.pledge.date.day }} 起 · {{ st.pledge.account.name }} · 付息 {{ fmt_int(st.interest_paid) }}</div>
+        </span>
+        <span style="text-align:right">
+          <div class="list-amount">{{ fmt_int(st.principal) }}</div>
+          {% set g = acct_sums.get(st.pledge.account_id) %}
+          {% if not st.is_closed and g %}{% set l = levels[g.level] %}<div class="small {{ l[0] }}" style="font-weight:600">整戶維持率 {{ fmt_pct(g.ratio).lstrip("+") if g.ratio is not none else "–" }}</div>{% endif %}
+        </span>
+      </a></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  <div>
+    <div class="section-title"><h3>全部交易明細</h3><span class="small muted">{{ s.trades|length }} 筆</span></div>
+    <div class="card table-wrap">
+      <table class="report">
+        <thead><tr><th>日期</th><th>種類</th><th>股數</th><th>價格</th><th>手續費</th><th>交易稅</th><th>交割金額</th><th>損益</th><th>帳戶</th></tr></thead>
+        <tbody>
+          {% for t in s.trades %}
+          {% set r = s.realized_by_trade.get(t.id) %}
+          <tr style="cursor:pointer" hx-get="/stocks/{{ t.id }}/edit" hx-target="#sheet-content">
+            <td>{{ t.date.year }}/{{ t.date.month }}/{{ t.date.day }}</td>
+            <td class="{{ 'income' if t.kind in ('sell', 'cash_dividend') }}">{{ kinds[t.kind] }}</td>
+            <td>{{ "{:,}".format(t.shares) if t.shares else "–" }}</td>
+            <td>{{ t.price or "–" }}</td>
+            <td class="{{ 'dim' if not t.fee }}">{{ t.fee or "–" }}</td>
+            <td class="{{ 'dim' if not t.tax }}">{{ t.tax or "–" }}</td>
+            <td>{{ ("-" if t.kind == "buy" else "+") ~ fmt_int(t.amount) if t.amount else "–" }}</td>
+            <td class="{{ 'income' if r and r > 0 else 'expense' if r and r < 0 else 'dim' }}">{{ fmt_int(r, True) if r is not none else "–" }}</td>
+            <td>{{ t.account.name }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="small muted">點任何一列可以修改或刪除。</p>
+  </div>
+</div>
+{% endblock %}

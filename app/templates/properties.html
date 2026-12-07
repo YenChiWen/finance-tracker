@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}不動產 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="row">
+    <h1>不動產</h1>
+    <div class="spacer"></div>
+    <a class="btn btn-primary btn-sm" href="/properties/new" hx-get="/properties/new" hx-target="#sheet-content">＋ 新增</a>
+  </div>
+
+  <div class="card stats" style="grid-template-columns:repeat(2,1fr)">
+    <div><div class="k">目前價值</div><div class="v">{{ fmt_int(ov.value) }}</div></div>
+    <div><div class="k">增值</div>{% set u = ov.value - ov.cost %}<div class="v {{ 'income' if u > 0 else 'expense' if u < 0 }}">{{ fmt_int(u, True) }}{% if ov.cost %}<span style="font-size:.8em">（{{ fmt_pct(u / ov.cost * 100) }}）</span>{% endif %}</div></div>
+    <div style="border-left:0;border-top:1px solid var(--border)"><div class="k">房貸餘額</div><div class="v expense">{{ fmt_int(ov.loan_balance) }}</div></div>
+    <div style="border-top:1px solid var(--border)"><div class="k">淨值</div><div class="v">{{ fmt_int(ov.equity) }}</div></div>
+  </div>
+
+  {% if ov.held %}
+  <ul class="card list">
+    {% for st in ov.held %}
+    {% set p = st.prop %}
+    <li><a class="list-row" href="/properties/{{ p.id }}" style="color:inherit">
+      <span class="icon">{{ st.icon }}</span>
+      <span class="list-main">
+        <div class="list-title">{{ p.name }} <span class="tag">{{ st.kind_label }}</span></div>
+        <div class="list-sub">成本 {{ fmt_int(st.cost) }}{% if st.loan_balance %} · 房貸 {{ fmt_int(st.loan_balance) }}，成數 {{ st.ltv|round(1) }}%{% endif %}</div>
+        <div class="list-sub">{{ "估價 " ~ st.value_date.year ~ "/" ~ st.value_date.month ~ "/" ~ st.value_date.day if st.value_date else "以購入價計算，還沒更新估價" }}</div>
+      </span>
+      <span style="text-align:right">
+        <div class="list-amount">{{ fmt_int(st.value) }}</div>
+        <div class="small {{ 'income' if st.unrealized > 0 else 'expense' if st.unrealized < 0 else 'muted' }}">{{ fmt_int(st.unrealized, True) }}（{{ fmt_pct(st.unrealized_pct) }}）</div>
+      </span>
+    </a></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="card empty">
+    <div class="big">🏠</div>
+    <p>記下房屋、土地、車位的購入成本，之後不定期更新估價；房貸到「貸款」新增並指定擔保的不動產，就能看到淨值。</p>
+  </div>
+  {% endif %}
+
+  {% if ov.sold %}
+  <div>
+    <div class="section-title"><h3>已出售</h3></div>
+    <ul class="card list">
+      {% for st in ov.sold %}
+      {% set p = st.prop %}
+      <li><a class="list-row" href="/properties/{{ p.id }}" style="color:inherit">
+        <span class="icon">{{ st.icon }}</span>
+        <span class="list-main">
+          <div class="list-title">{{ p.name }}</div>
+          <div class="list-sub">{{ p.sold_date.year }}/{{ p.sold_date.month }}/{{ p.sold_date.day }} 出售 · 淨售價 {{ fmt_int(st.net_sale) }}</div>
+        </span>
+        <span class="list-amount {{ 'income' if st.realized > 0 else 'expense' if st.realized < 0 }}">{{ fmt_int(st.realized, True) }}</span>
+      </a></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

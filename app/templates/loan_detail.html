@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}{{ loan.name }} · 記帳本{% endblock %}
+{% block content %}
+{% set lend = loan.is_lend %}
+<div class="stack">
+  <a class="small back-link" href="/loans">‹ 貸款</a>
+  <div class="row">
+    <span class="icon">{{ loan.icon }}</span>
+    <h1 class="list-main">{{ loan.name }} <span class="tag">{{ "借出" if lend else loan.kind_label }}</span></h1>
+    <a class="btn btn-sm" href="/loans/{{ loan.id }}/edit" hx-get="/loans/{{ loan.id }}/edit" hx-target="#sheet-content">編輯</a>
+    {% if not st.is_closed %}
+    <a class="btn btn-primary btn-sm" href="/loans/{{ loan.id }}/pay" hx-get="/loans/{{ loan.id }}/pay" hx-target="#sheet-content">{{ "＋ 收款" if lend else "＋ 繳款" }}</a>
+    {% endif %}
+  </div>
+
+  <div class="card stats" style="grid-template-columns:repeat(2,1fr)">
+    <div><div class="k">{{ "對方還欠" if lend else "借款餘額" }}</div><div class="v {{ '' if lend else 'expense' }}">{{ fmt_int(st.balance) }}</div></div>
+    <div><div class="k">{{ "下一期（估）" if not st.in_grace else "寬限期每期利息" }}</div><div class="v">{{ fmt_int(st.next_payment) if st.next_payment is not none else (fmt_int(st.next_split()[1]) + " 利息" if st.rate else "–") }}</div></div>
+    <div style="border-left:0;border-top:1px solid var(--border)"><div class="k">{{ "已收利息" if lend else "已付利息" }}</div><div class="v {{ 'income' if lend else 'expense' }}">{{ fmt_int(st.interest_paid + st.fee_paid) }}</div></div>
+    <div style="border-top:1px solid var(--border)"><div class="k">已還</div><div class="v">{{ (st.progress * 100)|round(1) }}%</div></div>
+  </div>
+  {% if not st.is_closed %}
+  <div style="height:8px;border-radius:4px;background:var(--border);overflow:hidden">
+    <div style="height:100%;width:{{ (st.progress * 100)|round(1) }}%;background:var(--income, #2a9d5c)"></div>
+  </div>
+  {% else %}
+  <div class="alert" style="background:#e6f6ec;color:#1f6b3f">🎉 已經還清了</div>
+  {% endif %}
+
+  <p class="small muted">
+    {{ loan.counterparty ~ " · " if loan.counterparty }}{{ loan.date.year }}/{{ loan.date.month }}/{{ loan.date.day }} 撥款 {{ fmt_int(loan.principal) }}
+    {% if loan.account %} · {{ "撥入" if not lend else "從" }} {{ loan.account.name }}{% endif %}
+    {% if loan.paid_before %} · 記帳前已還 {{ fmt_int(loan.paid_before) }}{% endif %}<br>
+    年利率 {{ loan.rate ~ "%" if loan.rate else "未填" }} · {{ method_labels[loan.method] }}
+    {% if loan.term_months %} · {{ loan.term_months }} 期（{{ (loan.term_months / 12)|round(1)|string|replace(".0", "") }} 年）{% endif %}
+    {% if loan.grace_months %} · 寬限期 {{ loan.grace_months }} 個月{% endif %}
+    {% if st.remaining_months is not none and not st.is_closed %} · 剩 {{ st.remaining_months }} 期，預計 {{ st.end_date.year }}/{{ st.end_date.month }} 還完{% endif %}
+    {% if st.next_due %} · 下次繳款 {{ st.next_due.month }}/{{ st.next_due.day }}{% endif %}
+    {% if loan.prop %}<br>擔保：<a href="/properties/{{ loan.prop.id }}">{{ loan.prop.name }} ›</a>{% endif %}
+    {% if loan.note %}<br>{{ loan.note }}{% endif %}
+  </p>
+
+  <div>
+    <div class="section-title"><h3>{{ "收款紀錄" if lend else "繳款紀錄" }}</h3>
+      <span class="small muted">本金 {{ fmt_int(st.principal_paid) }} · 利息 {{ fmt_int(st.interest_paid) }}{% if st.fee_paid %} · 費用 {{ fmt_int(st.fee_paid) }}{% endif %}</span></div>
+    {% if payments %}
+    <ul class="card list">
+      {% for p in payments %}
+      <li><div class="list-row" style="cursor:default">
+        <span class="icon sm">{{ "📥" if lend else "💸" }}</span>
+        <span class="list-main">
+          <div class="list-title">{{ p.date.year }}/{{ p.date.month }}/{{ p.date.day }}{{ " · " ~ p.note if p.note }}</div>
+          <div class="list-sub">本金 {{ fmt_int(p.principal) }} · 利息 {{ fmt_int(p.interest) }}{% if p.fee %} · 費用 {{ fmt_int(p.fee) }}{% endif %}{{ " · " ~ p.account.name if p.account }}</div>
+        </span>
+        <span class="list-amount {{ 'income' if lend else '' }}">{{ "+" if lend else "-" }}{{ fmt_int(p.total) }}</span>
+        <button class="btn btn-sm btn-ghost" hx-post="/loans/payments/{{ p.id }}/delete" hx-confirm="確定要刪除這筆紀錄嗎？" aria-label="刪除">✕</button>
+      </div></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="card card-pad small muted">還沒有紀錄。</div>
+    {% endif %}
+  </div>
+
+  {% if schedule %}
+  <details>
+    <summary class="small muted" style="cursor:pointer">之後每期試算（{{ schedule|length }} 期，剩下利息約 {{ fmt_int(st.remaining_interest) }}）</summary>
+    <div class="card" style="margin-top:8px;overflow-x:auto">
+      <table class="table small" style="width:100%">
+        <thead><tr><th style="text-align:left">期</th><th style="text-align:left">日期</th><th style="text-align:right">本金</th><th style="text-align:right">利息</th><th style="text-align:right">合計</th><th style="text-align:right">餘額</th></tr></thead>
+        <tbody>
+          {% for r in schedule %}
+          <tr><td>{{ r.no }}</td><td>{{ r.date.year }}/{{ r.date.month }}</td>
+            <td style="text-align:right">{{ fmt_int(r.principal) }}</td><td style="text-align:right">{{ fmt_int(r.interest) }}</td>
+            <td style="text-align:right">{{ fmt_int(r.total) }}</td><td style="text-align:right">{{ fmt_int(r.balance) }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="small muted">依目前的餘額和利率估算；利率調整後會自動重算。</p>
+  </details>
+  {% endif %}
+</div>
+{% endblock %}

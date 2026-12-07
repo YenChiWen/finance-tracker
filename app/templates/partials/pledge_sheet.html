@@ -1,0 +1,151 @@
+{% set lv = levels[acct.level] %}
+<div class="sheet-head">
+  <h2>{{ name or p.symbol }} 質押 {% if st.is_closed %}<span class="tag">已結清</span>{% endif %}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet(); location.reload()" aria-label="關閉">✕</button>
+</div>
+<div class="sheet-body">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+  <div class="card stats" style="grid-template-columns:repeat(2,1fr);box-shadow:none">
+    <div><div class="k">借款餘額</div><div class="v">{{ fmt_int(st.principal) }}</div></div>
+    <div><div class="k">整戶維持率</div><div class="v {{ lv[0] }}">{{ fmt_pct(acct.ratio).lstrip("+") if acct.ratio is not none else "–" }}</div></div>
+    <div style="border-left:0;border-top:1px solid var(--border)"><div class="k">質押股數</div><div class="v">{{ "{:,}".format(st.shares) }}</div></div>
+    <div style="border-top:1px solid var(--border)"><div class="k">擔保市值</div><div class="v">{{ fmt_int(st.collateral_value) }}</div></div>
+  </div>
+  {% if acct.states|length > 1 %}<p class="small muted" style="margin:0">整戶維持率是 {{ p.account.name }} 全部 {{ acct.states|length }} 筆質押合計：擔保市值 {{ fmt_int(acct.collateral_value) }} ÷ 借款 {{ fmt_int(acct.principal) }}。</p>{% endif %}
+  {% if lv[1] and not st.is_closed %}<div class="alert {{ 'alert-error' if acct.level == 'danger' else '' }}" style="{{ '' if acct.level == 'danger' else 'background:#fff4d6;color:#8a5a00' }}">⚠️ {{ p.account.name }} 整戶維持率{{ lv[1] }}</div>{% endif %}
+  <p class="small muted">
+    {{ p.symbol }} · {{ p.account.name }} · 撥入 {{ p.loan_account.name }}{{ " · " ~ p.lender if p.lender }}<br>
+    {{ p.date.year }}/{{ p.date.month }}/{{ p.date.day }} 起，原借 {{ fmt_int(p.principal) }}、原質押 {{ "{:,}".format(p.shares) }} 股 ·
+    年利率 {{ p.rate ~ "%" if p.rate else "未填" }} · 已付利息 {{ fmt_int(st.interest_paid) }}
+    {% if st.accrued_interest %} · 估計目前應計利息約 {{ fmt_int(st.accrued_interest) }}{% endif %}
+  </p>
+
+  {# ---------- 紀錄 ---------- #}
+  <ul class="card list" style="box-shadow:none">
+    <li><div class="list-row" style="cursor:default">
+      <span class="icon sm">🔒</span>
+      <span class="list-main"><div class="list-title">建立質押</div><div class="list-sub">{{ p.date.year }}/{{ p.date.month }}/{{ p.date.day }} · {{ "{:,}".format(p.shares) }} 股</div></span>
+      <span class="list-amount income">+{{ fmt_int(p.principal) }}</span>
+    </div></li>
+    {% for e in p.events|reverse %}
+    <li><div class="list-row" style="cursor:default">
+      <span class="icon sm">{{ {"repay": "↩️", "interest": "💸", "add": "➕", "release": "🔓"}[e.kind] }}</span>
+      <span class="list-main">
+        <div class="list-title">{{ event_labels[e.kind] }}{{ " · " ~ e.note if e.note }}</div>
+        <div class="list-sub">{{ e.date.year }}/{{ e.date.month }}/{{ e.date.day }}{{ " · " ~ e.account.name if e.account }}</div>
+      </span>
+      <span class="list-amount {{ 'expense' if e.kind == 'interest' }}">
+        {% if e.amount %}-{{ fmt_int(e.amount) }}{% else %}{{ "+" if e.kind == "add" else "-" }}{{ "{:,}".format(e.shares) }} 股{% endif %}
+      </span>
+      <button class="btn btn-sm btn-ghost" hx-post="/stocks/pledges/events/{{ e.id }}/delete" hx-target="#sheet-content"
+              hx-confirm="確定要刪除這筆紀錄嗎？" aria-label="刪除">✕</button>
+    </div></li>
+    {% endfor %}
+  </ul>
+
+  {# ---------- 一鍵解除質押 ---------- #}
+  {% if not st.is_closed %}
+  <details class="card" style="box-shadow:none;padding:12px" {% if error %}open{% endif %}>
+    <summary style="cursor:pointer;font-weight:600">🔓 一鍵解除質押</summary>
+    <form class="stack" style="margin-top:10px" hx-post="/stocks/pledges/{{ p.id }}/close" hx-target="#sheet-content"
+          hx-confirm="還清借款 {{ fmt_int(st.principal) }}，並解除全部 {{ '{:,}'.format(st.shares) }} 股？">
+      <p class="small muted" style="margin:0">
+        會一次記下：還款 {{ fmt_int(st.principal) }}（剩下的借款全部還清）、解除擔保 {{ "{:,}".format(st.shares) }} 股。
+        最後一期利息有填的話，也會一起記一筆付息。
+      </p>
+      <div class="grid2">
+        <label class="field">
+          <span class="label">日期</span>
+          <input class="input" type="date" name="date" value="{{ ef.date }}" required>
+        </label>
+        <label class="field">
+          <span class="label">最後一期利息（選填）</span>
+          <input class="input" name="interest" inputmode="numeric" autocomplete="off"
+                 placeholder="{{ '應計約 ' ~ st.accrued_interest if st.accrued_interest else '' }}">
+        </label>
+      </div>
+      {% if st.principal %}
+      <div class="field">
+        <span class="label">從哪個帳戶還</span>
+        <div class="chips scroll">
+          {% for a in banks %}
+          <input type="radio" name="account_id" id="pca-{{ a.id }}" value="{{ a.id }}" {% if p.loan_account_id == a.id %}checked{% endif %}>
+          <label class="chip" for="pca-{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+      <button class="btn btn-primary btn-block" type="submit">解除質押</button>
+    </form>
+  </details>
+  {% endif %}
+
+  {# ---------- 新增紀錄 ---------- #}
+  {% if not st.is_closed %}
+  <form class="stack pledge-event-form" hx-post="/stocks/pledges/{{ p.id }}/events" hx-target="#sheet-content">
+    <h3>新增紀錄</h3>
+    <div class="seg">
+      {% for value, label in event_labels.items() %}
+      <input type="radio" name="kind" id="pe-{{ value.value }}" value="{{ value.value }}" {% if ef.kind == value.value %}checked{% endif %}>
+      <label for="pe-{{ value.value }}" style="font-size:.85rem">{{ label }}</label>
+      {% endfor %}
+    </div>
+    <div class="grid2">
+      <label class="field" data-pe="repay interest">
+        <span class="label">金額</span>
+        <input class="input" name="amount" value="{{ ef.amount }}" inputmode="numeric" autocomplete="off"
+               placeholder="{{ '應計約 ' ~ st.accrued_interest if st.accrued_interest else '' }}">
+      </label>
+      <label class="field" data-pe="add release">
+        <span class="label">股數</span>
+        <input class="input" name="shares" value="{{ ef.shares }}" inputmode="numeric" autocomplete="off">
+      </label>
+      <label class="field">
+        <span class="label">日期</span>
+        <input class="input" type="date" name="date" value="{{ ef.date }}" required>
+      </label>
+    </div>
+    <div class="field" data-pe="repay interest">
+      <span class="label">從哪個帳戶付</span>
+      <div class="chips scroll">
+        {% for a in banks %}
+        <input type="radio" name="account_id" id="pea-{{ a.id }}" value="{{ a.id }}" {% if ef.account_id == a.id %}checked{% endif %}>
+        <label class="chip" for="pea-{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+        {% endfor %}
+      </div>
+    </div>
+    <input class="input" name="note" value="{{ ef.note }}" placeholder="備註（選填）" autocomplete="off">
+    <button class="btn btn-primary btn-block" type="submit">記下</button>
+  </form>
+  <script>
+    (() => {
+      const f = document.querySelector(".pledge-event-form");
+      const sync = () => {
+        const k = f.querySelector("input[name=kind]:checked").value;
+        f.querySelectorAll("[data-pe]").forEach((el) => {
+          const show = el.dataset.pe.split(" ").includes(k);
+          el.classList.toggle("hidden", !show);
+          el.querySelectorAll("input").forEach((i) => (i.disabled = !show));
+        });
+      };
+      f.addEventListener("change", sync);
+      sync();
+    })();
+  </script>
+  {% endif %}
+
+  <details>
+    <summary class="small muted" style="cursor:pointer">修改利率、借款對象，或刪除這筆質押</summary>
+    <form class="stack" style="margin-top:10px" hx-post="/stocks/pledges/{{ p.id }}" hx-target="#sheet-content">
+      <div class="grid2">
+        <input class="input" name="rate" value="{{ p.rate }}" placeholder="年利率 %" inputmode="decimal">
+        <input class="input" name="lender" value="{{ p.lender }}" placeholder="借款對象">
+      </div>
+      <input class="input" name="note" value="{{ p.note }}" placeholder="備註">
+      <button class="btn btn-block" type="submit">儲存</button>
+    </form>
+    <button class="btn btn-block btn-danger" style="margin-top:8px" hx-post="/stocks/pledges/{{ p.id }}/delete"
+            hx-confirm="刪除整筆質押（含所有還款、付息紀錄）？">刪除整筆質押</button>
+  </details>
+</div>

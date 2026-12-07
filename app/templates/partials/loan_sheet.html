@@ -1,0 +1,157 @@
+{% set editing = loan is not none %}
+{% set action = "/loans/" ~ loan.id if editing else "/loans" %}
+<div class="sheet-head">
+  <h2>{{ "編輯貸款" if editing else "新增貸款" }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+
+<form class="loan-form sheet-body" method="post" action="{{ action }}"
+      {% if not fullpage %}hx-post="{{ action }}" hx-target="#sheet-content"{% endif %}>
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+  <div class="seg">
+    <input type="radio" name="direction" id="ld-borrow" value="borrow" {% if form.direction != "lend" %}checked{% endif %}>
+    <label for="ld-borrow">我借錢</label>
+    <input type="radio" name="direction" id="ld-lend" value="lend" {% if form.direction == "lend" %}checked{% endif %}>
+    <label for="ld-lend">借給別人</label>
+  </div>
+
+  <div class="seg" data-dir="borrow">
+    {% for value, label in kind_labels.items() %}
+    <input type="radio" name="kind" id="lk-{{ value.value }}" value="{{ value.value }}" {% if form.kind == value.value %}checked{% endif %}>
+    <label for="lk-{{ value.value }}">{{ kind_icons[value] }} {{ label }}</label>
+    {% endfor %}
+  </div>
+
+  <div class="grid2">
+    <label class="field">
+      <span class="label">名稱</span>
+      <input class="input" name="name" value="{{ form.name }}" placeholder="例如：房貸、信貸、借小明" autocomplete="off" required>
+    </label>
+    <label class="field">
+      <span class="label" data-dir="borrow">銀行／借款對象</span>
+      <span class="label" data-dir="lend">借給誰</span>
+      <input class="input" name="counterparty" value="{{ form.counterparty }}" placeholder="例如：第一銀行" autocomplete="off">
+    </label>
+  </div>
+
+  <div class="grid2">
+    <label class="field">
+      <span class="label">借款金額</span>
+      <input class="input" name="principal" value="{{ form.principal }}" inputmode="numeric" autocomplete="off" required>
+    </label>
+    <label class="field">
+      <span class="label">撥款日期</span>
+      <input class="input" type="date" name="date" value="{{ form.date }}" required>
+    </label>
+  </div>
+
+  <label class="row small" style="gap:8px">
+    <input type="checkbox" name="existing" value="1" {% if form.existing %}checked{% endif %}>
+    <span>開始記帳前就有的（或直接撥給賣方）：錢不經過我的帳戶</span>
+  </label>
+  <div class="field" data-existing="0">
+    <span class="label" data-dir="borrow">借款撥入哪個帳戶</span>
+    <span class="label" data-dir="lend">從哪個帳戶借出</span>
+    <div class="chips scroll">
+      {% for a in accounts %}
+      <input type="radio" name="account_id" id="la-{{ a.id }}" value="{{ a.id }}" {% if form.account_id == a.id %}checked{% endif %}>
+      <label class="chip" for="la-{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  <label class="field" data-existing="1">
+    <span class="label">開始記帳前已經還掉的本金</span>
+    <input class="input" name="paid_before" value="{{ form.paid_before }}" inputmode="numeric" placeholder="0" autocomplete="off">
+    <div class="hint">借款金額 − 這個數字 = 目前的餘額。之後每一期繳款再到貸款頁記。</div>
+  </label>
+
+  <div class="field">
+    <span class="label">還款方式</span>
+    <div class="seg">
+      {% for value, label in method_labels.items() %}
+      <input type="radio" name="method" id="lm-{{ value.value }}" value="{{ value.value }}" {% if form.method == value.value %}checked{% endif %}>
+      <label for="lm-{{ value.value }}">{{ label }}</label>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="grid2">
+    <label class="field">
+      <span class="label">年利率 %</span>
+      <input class="input" name="rate" value="{{ form.rate }}" inputmode="decimal" placeholder="例如 2.185" autocomplete="off">
+    </label>
+    <label class="field">
+      <span class="label">總期數（月）</span>
+      <input class="input" name="term_months" value="{{ form.term_months }}" inputmode="numeric" placeholder="例如 360 = 30 年" autocomplete="off">
+    </label>
+    <label class="field">
+      <span class="label">寬限期（月，只繳息）</span>
+      <input class="input" name="grace_months" value="{{ form.grace_months }}" inputmode="numeric" placeholder="0" autocomplete="off">
+    </label>
+    <label class="field">
+      <span class="label">每月幾號繳</span>
+      <input class="input" name="pay_day" value="{{ form.pay_day }}" inputmode="numeric" placeholder="同撥款日" autocomplete="off">
+    </label>
+  </div>
+
+  <div class="field">
+    <span class="label" data-dir="borrow">平常從哪個帳戶繳款</span>
+    <span class="label" data-dir="lend">對方還錢存到哪個帳戶</span>
+    <div class="chips scroll">
+      <input type="radio" name="pay_account_id" id="lp-none" value="" {% if not form.pay_account_id %}checked{% endif %}>
+      <label class="chip" for="lp-none">每次再選</label>
+      {% for a in accounts %}
+      <input type="radio" name="pay_account_id" id="lp-{{ a.id }}" value="{{ a.id }}" {% if form.pay_account_id == a.id %}checked{% endif %}>
+      <label class="chip" for="lp-{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% if properties %}
+  <label class="field" data-kind="mortgage">
+    <span class="label">擔保的不動產</span>
+    <select class="input" name="property_id">
+      <option value="">（不指定）</option>
+      {% for p in properties %}<option value="{{ p.id }}" {% if form.property_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+    <div class="hint">指定後，不動產頁會算出淨值（市值 − 房貸餘額）與貸款成數。</div>
+  </label>
+  {% endif %}
+
+  <label class="field">
+    <span class="label">備註（選填）</span>
+    <input class="input" name="note" value="{{ form.note }}" autocomplete="off">
+  </label>
+
+  <button type="submit" class="btn btn-primary btn-block">{{ "儲存" if editing else "新增" }}</button>
+</form>
+<script>
+  (() => {
+    const f = document.querySelector(".loan-form");
+    const sync = () => {
+      const dir = f.querySelector("input[name=direction]:checked").value;
+      const kindEl = f.querySelector("input[name=kind]:checked");
+      const kind = dir === "lend" ? "personal" : (kindEl ? kindEl.value : "");
+      const existing = f.querySelector("input[name=existing]").checked ? "1" : "0";
+      const toggle = (sel, test) => f.querySelectorAll(sel).forEach((el) => {
+        const show = test(el);
+        el.classList.toggle("hidden", !show);
+        el.querySelectorAll("input,select").forEach((i) => (i.disabled = !show));
+      });
+      toggle("[data-dir]", (el) => el.dataset.dir === dir);
+      toggle("[data-kind]", (el) => el.dataset.kind === kind);
+      toggle("[data-existing]", (el) => el.dataset.existing === existing);
+    };
+    f.addEventListener("change", sync);
+    sync();
+  })();
+</script>
+
+{% if editing %}
+<form class="sheet-body" style="padding-top:0" method="post" action="/loans/{{ loan.id }}/delete"
+      {% if fullpage %}onsubmit="return confirm('刪除這筆貸款和所有繳款紀錄？');"
+      {% else %}hx-post="/loans/{{ loan.id }}/delete" hx-confirm="刪除這筆貸款和所有繳款紀錄？"{% endif %}>
+  <button type="submit" class="btn btn-block btn-danger">刪除這筆貸款</button>
+</form>
+{% endif %}

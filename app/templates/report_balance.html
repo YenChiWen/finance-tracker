@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}{{ report.year }} 資產負債表 · 記帳本{% endblock %}
+{% block main_class %}wide{% endblock %}
+
+{% macro cells(values, has_data) %}
+  {% for v in values %}
+    {% if not has_data[loop.index0] or v is none %}<td class="dim">–</td>
+    {% else %}<td class="{{ 'expense' if v < 0 }}">{{ v|money }}</td>{% endif %}
+  {% endfor %}
+{% endmacro %}
+
+{% macro edit_cells(line, has_data) %}
+  {% for v in line.values %}
+    {% if not has_data[loop.index0] or v is none %}<td class="dim">–</td>
+    {% else %}{% set href = "/reports/balance/edit?" ~ line.edit ~ "&date=" ~ report.ends[loop.index0].isoformat() %}
+    <td class="{{ 'expense' if v < 0 }}"><a class="adj" href="{{ href }}" hx-get="{{ href }}" hx-target="#sheet-content" title="調整這個月底的金額">{{ v|money }}</a></td>{% endif %}
+  {% endfor %}
+{% endmacro %}
+
+{% macro group_rows(groups, cls) %}
+  {% for g in groups %}
+  <tr class="grp {{ cls }}"><td>{{ g.label }}</td>{{ cells(g.subtotal, g.started) }}</tr>
+  {% for line in g.accounts %}
+  <tr class="acct {{ cls }}"><td>{{ line.icon }} {{ line.label }}</td>{% if line.edit %}{{ edit_cells(line, report.has_data) }}{% else %}{{ cells(line.values, report.has_data) }}{% endif %}</tr>
+  {% endfor %}
+  {% endfor %}
+{% endmacro %}
+
+{% block content %}
+{% set year = report.year %}{% set month = none %}{% set active = "balance" %}
+{% set n = report.months|length %}
+<div class="stack">
+  {% include "partials/report_tabs.html" %}
+
+  <div class="month-switch">
+    <a href="/reports/balance?year={{ report.year - 1 }}" aria-label="前一年">‹</a>
+    <span class="label">{{ report.year }} 年資產負債表</span>
+    <a href="/reports/balance?year={{ report.year + 1 }}" aria-label="下一年">›</a>
+  </div>
+  <p class="small" style="margin:-4px 0 0;text-align:right"><a href="/reports/export.xlsx?year={{ report.year }}" download>⬇️ 匯出 Excel（現金流量表＋資產負債表）</a></p>
+
+  {% if not n or not report.has_data[-1] %}
+  <div class="card empty">
+    <div class="big">📑</div>
+    <p>這一年還沒有帳戶資料</p>
+  </div>
+  {% else %}
+  {% set ratio = report.debt_ratio[-1] %}
+  <div class="card stats" style="grid-template-columns:repeat(4,1fr)">
+    <div><div class="k">總資產</div><div class="v income">{{ report.total_assets[-1]|money }}</div></div>
+    <div><div class="k">總負債</div><div class="v expense">{{ report.total_liabilities[-1]|money }}</div></div>
+    <div><div class="k">淨值</div><div class="v {{ 'expense' if report.net_worth[-1] < 0 }}">{{ report.net_worth[-1]|money }}</div></div>
+    <div><div class="k">負債比率</div><div class="v">{{ ((ratio * 100)|round(1)) ~ "%" if ratio is not none else "–" }}</div></div>
+  </div>
+  <p class="small muted" style="margin-top:6px;text-align:right">截至 {{ report.as_of.year }}/{{ report.as_of.month }}/{{ report.as_of.day }}</p>
+
+  <div class="card table-wrap">
+    <table class="report">
+      <thead>
+        <tr>
+          <th>項目</th>
+          {% for m in report.months %}<th>{{ m }}月底</th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="band income"><td colspan="{{ n + 1 }}">資產（你擁有的）</td></tr>
+        {{ group_rows(report.assets, "in") }}
+        <tr class="sum in"><td>資產合計</td>{{ cells(report.total_assets, report.has_data) }}</tr>
+
+        <tr class="band expense"><td colspan="{{ n + 1 }}">負債（你欠的）</td></tr>
+        {% if report.liabilities %}
+        {{ group_rows(report.liabilities, "out") }}
+        {% else %}
+        <tr class="out"><td class="dim" colspan="{{ n + 1 }}">沒有負債</td></tr>
+        {% endif %}
+        <tr class="sum out"><td>負債合計</td>{{ cells(report.total_liabilities, report.has_data) }}</tr>
+
+        <tr class="band net"><td colspan="{{ n + 1 }}">淨值（資產 − 負債）</td></tr>
+        <tr class="eq big"><td>淨值</td>{{ cells(report.net_worth, report.has_data) }}</tr>
+        <tr class="eq">
+          <td>較上月增減</td>
+          {% for i in range(n) %}
+            {% if i == 0 or not report.has_data[i] or not report.has_data[i - 1] %}<td class="dim">–</td>
+            {% else %}{% set diff = report.net_worth[i] - report.net_worth[i - 1] %}
+            <td class="{{ 'expense' if diff < 0 else 'income' if diff > 0 }}">{{ "+" if diff > 0 }}{{ diff|money }}</td>{% endif %}
+          {% endfor %}
+        </tr>
+        <tr class="eq">
+          <td>增減率</td>
+          {% for g in report.growth %}
+            {% if g is none or not report.has_data[loop.index0] or (loop.index0 > 0 and not report.has_data[loop.index0 - 1]) %}<td class="dim">–</td>
+            {% else %}<td class="{{ 'expense' if g < 0 else 'income' if g > 0 }}">{{ "+" if g > 0 }}{{ (g * 100)|round(1) }}%</td>{% endif %}
+          {% endfor %}
+        </tr>
+        <tr class="eq">
+          <td>負債比率</td>
+          {% for r in report.debt_ratio %}
+            {% if r is none or not report.has_data[loop.index0] %}<td class="dim">–</td>
+            {% else %}<td>{{ (r * 100)|round(1) }}%</td>{% endif %}
+          {% endfor %}
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="legend">
+    <span><i style="background:var(--income)"></i>資產</span>
+    <span><i style="background:var(--expense)"></i>負債</span>
+    <span><i style="background:var(--primary)"></i>淨值</span>
+  </div>
+  <p class="small muted">
+    數字是每個月底各帳戶的餘額；本月顯示到今天為止。信用卡和貸款以「還欠多少」表示。
+    點銀行、信用卡、股票的金額可以手動調整那個月底的餘額或股價。
+    不動產的價值以最近一次估價為準（到不動產頁更新），其他資產以帳戶頁的「更新價值」為準。
+  </p>
+  {% endif %}
+</div>
+{% endblock %}
