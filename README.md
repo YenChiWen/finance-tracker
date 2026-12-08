@@ -4,7 +4,7 @@
 
 **功能**：日常收支、信用卡、外匯、股票（含申購、質押）、不動產、貸款、固定收支提醒、快捷鍵、首頁儀表板，以及現金流量表和資產負債表。
 
-詳細操作見 [docs/USAGE.md](docs/USAGE.md)，資料模型見 [docs/DATA_MODEL.md](docs/DATA_MODEL.md)。
+詳細操作見 [docs/USAGE.md](docs/USAGE.md)，資料模型見 [docs/DATA_MODEL.md](docs/DATA_MODEL.md)，部署到 Synology NAS 見 [docs/DEPLOY_NAS.md](docs/DEPLOY_NAS.md)。
 
 ## 快速開始
 

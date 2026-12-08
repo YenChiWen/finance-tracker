@@ -16,7 +16,7 @@ TODAY = dt.date(2026, 12, 7)
 
 @pytest.fixture
 def bank(db, user):
-    return account_svc.create(db, user.id, "中信", AccountType.BANK, opening_balance=500_000, use_stock=True)
+    return account_svc.create(db, user.id, "交割戶", AccountType.BANK, opening_balance=500_000, use_stock=True)
 
 
 @pytest.fixture

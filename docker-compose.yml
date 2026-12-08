@@ -11,6 +11,7 @@ services:
       FINANCE_DATABASE_PATH: /data/finance.db
       FINANCE_BACKUP_DIR: /backups
       FINANCE_DEBUG: "false"
+      TZ: Asia/Taipei
     volumes:
       # 資料庫與備份放在主機資料夾，容器重建後資料仍在
       - ./data:/data
