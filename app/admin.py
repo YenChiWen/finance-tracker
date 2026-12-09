@@ -158,6 +158,34 @@ class _Base(ModelView):
     async def on_model_delete(self, model, request) -> None:
         _backup_before_change()
 
+    async def delete_model(self, request: Request, pk) -> None:
+        # 股票、外匯、申購、質押：刪掉之後重算一次，後面的賣出或質押不夠就擋下（和記帳頁一樣）
+        if self.model not in _CHECKED_ON_DELETE:
+            return await super().delete_model(request, pk)
+        with session_factory()() as db:
+            obj = db.get(self.model, int(pk))
+            if obj is None or obj.user_id != _scope():
+                raise ValueError("找不到這筆資料")
+            _backup_before_change()
+            db.delete(obj)
+            try:
+                _check_holdings(db, obj.user_id)
+            except ServiceError as exc:
+                db.rollback()
+                raise ValueError(f"不能刪除：刪掉之後{exc}") from exc
+            db.commit()
+
+
+def _check_holdings(db, user_id: int) -> None:
+    from app.services import fx, stocks
+
+    db.flush()
+    stocks._check_book(db, user_id)
+    fx._check_book(db, user_id)
+
+
+_CHECKED_ON_DELETE = (m.StockTrade, m.FxTrade, m.StockSubscription, m.StockPledge, m.StockPledgeEvent)
+
 
 def _columns(model) -> list:
     """照資料表的欄位順序；外鍵欄位（xxx_id）換成關聯物件，顯示名稱而不是編號。"""

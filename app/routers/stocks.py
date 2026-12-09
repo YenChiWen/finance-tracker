@@ -29,7 +29,7 @@ FMT = {
 }
 
 
-def _sheet(request: Request, db: Session, user: User, *, form: dict, trade=None, error=None):
+def _sheet(request: Request, db: Session, user: User, *, form: dict, trade=None, error=None, blocked=False):
     accounts = stock_svc.settlement_accounts(db, user.id, trade.account_id if trade else None)
     # 給表單的 JavaScript 試算手續費用
     fee_rules = {
@@ -39,7 +39,7 @@ def _sheet(request: Request, db: Session, user: User, *, form: dict, trade=None,
     # 給 JavaScript 判斷當沖：某帳戶|代號|日期 → 當天還能配對的買進股數（編輯時不算自己）
     day_buys = stock_svc.day_buy_map(db, user.id, exclude_id=trade.id if trade else None)
     ctx = {
-        "user": user, "form": form, "trade": trade, "error": error, "accounts": accounts,
+        "user": user, "form": form, "trade": trade, "error": error, "blocked": blocked, "accounts": accounts,
         "fee_rules": json.dumps(fee_rules), "day_buys": json.dumps(day_buys), "names": names,
         "recent_symbols": stock_svc.recent_symbols(db, user.id), "names_json": json.dumps(names, ensure_ascii=False),
         **FMT,
@@ -431,14 +431,14 @@ def _sub_form(sub=None, account_id=None) -> dict:
             "refund": "" if sub.refund is None else str(sub.refund), "note": sub.note}
 
 
-def _sub_sheet(request, db, user, *, form, sub=None, error=None):
+def _sub_sheet(request, db, user, *, form, sub=None, error=None, blocked=False):
     from app.models import SUBSCRIPTION_RESULT_LABELS
 
     accounts = stock_svc.settlement_accounts(db, user.id, sub.account_id if sub else None)
     if form.get("account_id") is None and accounts:
         form["account_id"] = accounts[0].id
     return templates.TemplateResponse(request, "partials/subscription_sheet.html", {
-        "user": user, "form": form, "sub": sub, "error": error, "accounts": accounts,
+        "user": user, "form": form, "sub": sub, "error": error, "blocked": blocked, "accounts": accounts,
         "results": SUBSCRIPTION_RESULT_LABELS, "names_json": json.dumps(stock_svc.names(db, user.id), ensure_ascii=False),
     })
 
@@ -532,7 +532,11 @@ def delete_subscription(request: Request, sub_id: int, user: User = Depends(curr
 
     sub = sub_svc.get(db, user.id, sub_id)
     year = sub.date.year
-    sub_svc.delete(db, user.id, sub_id)
+    try:
+        sub_svc.delete(db, user.id, sub_id)
+    except ServiceError as exc:
+        sub = sub_svc.get(db, user.id, sub_id)
+        return _sub_sheet(request, db, user, form=_sub_form(sub), sub=sub, error=str(exc), blocked=True)
     return done(request, f"/stocks/subscriptions?year={year}")
 
 
@@ -678,6 +682,6 @@ def delete_trade(request: Request, trade_id: int, user: User = Depends(current_u
         stock_svc.delete(db, user.id, trade_id)
     except ServiceError as exc:
         trade = stock_svc.get(db, user.id, trade_id)
-        return _sheet(request, db, user, form=_form_from(trade), trade=trade, error=str(exc))
+        return _sheet(request, db, user, form=_form_from(trade), trade=trade, error=str(exc), blocked=True)
     return done(request, _back(request))
 

@@ -135,8 +135,20 @@ def update(db: Session, user_id: int, sub_id: int, **kwargs) -> StockSubscriptio
     for k, v in _fields(db, user_id, **kwargs).items():
         setattr(sub, k, v)
     _sync_trade(db, user_id, sub)
+    _check_stocks(db, user_id, "改成這樣之後")
     db.commit()
     return sub
+
+
+def _check_stocks(db: Session, user_id: int, what: str) -> None:
+    """中籤的買進被改掉或刪掉時，後面的賣出、質押不能因此不夠。"""
+    from app.services import stocks
+
+    try:
+        stocks._check_book(db, user_id)
+    except ServiceError as exc:
+        db.rollback()
+        raise ServiceError(f"{what}，後面的賣出會不夠：{exc}") from exc
 
 
 def delete(db: Session, user_id: int, sub_id: int) -> None:
@@ -146,6 +158,7 @@ def delete(db: Session, user_id: int, sub_id: int) -> None:
         if trade is not None:
             db.delete(trade)
     db.delete(sub)
+    _check_stocks(db, user_id, "刪掉這筆申購（中籤的買進也會一起刪掉）之後")
     db.commit()
 
 

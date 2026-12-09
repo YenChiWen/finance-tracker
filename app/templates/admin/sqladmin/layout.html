@@ -28,4 +28,12 @@
     </form>
   </div>
 </header>
+{# 刪除失敗時 SQLAdmin 會把原因放在網址的 ?error=，跳出警示視窗後把它從網址拿掉 #}
+{% set delete_error = request.query_params.get("error") %}
+{% if delete_error %}
+<script>
+  alert({{ delete_error | tojson }});
+  const u = new URL(location.href); u.searchParams.delete("error"); history.replaceState(null, "", u);
+</script>
+{% endif %}
 {% endblock %}

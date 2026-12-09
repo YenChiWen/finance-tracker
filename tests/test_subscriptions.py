@@ -65,3 +65,17 @@ def test_subscription_pages(logged_in, db, user, broker):  # noqa: F811
     [s] = sub_svc.list_all(db, user.id)
     assert "申購扣款" in logged_in.get(f"/accounts/{broker.id}/statement?month=2024-03").text
     assert logged_in.get(f"/stocks/subscriptions/{s.id}/edit", headers={"HX-Request": "true"}).status_code == 200
+
+
+def test_cannot_drop_won_buy_that_later_sale_needs(db, user, broker):
+    """中籤的買進後來賣掉了：刪掉申購或改成沒中籤都要擋下。"""
+    kw = dict(date=D1, account_id=broker.id, symbol="3036", name="文曄", count="1",
+              shares="1000", price="95", deducted="", refund_date=None, refund="", note="")
+    s = sub_svc.create(db, user.id, result="won", **kw)
+    stocks.create(db, user.id, kind="sell", date=D2, account_id=broker.id, symbol="3036", name="",
+                  shares="1000", price="100", fee="", tax="", amount="", note="")
+    with pytest.raises(ServiceError, match="不夠"):
+        sub_svc.delete(db, user.id, s.id)
+    with pytest.raises(ServiceError, match="不夠"):
+        sub_svc.update(db, user.id, s.id, result="lost", **{**kw, "refund_date": D2})
+    assert len(stocks.list_trades(db, user.id)) == 2 and sub_svc.get(db, user.id, s.id).trade_id

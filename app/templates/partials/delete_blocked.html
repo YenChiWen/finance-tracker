@@ -1,0 +1,2 @@
+{# 刪除被擋下時跳出警示視窗（表單上方也會留著同一段錯誤訊息） #}
+{% if blocked %}<script>alert({{ ("不能刪除：" ~ error) | tojson }});</script>{% endif %}

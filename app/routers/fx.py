@@ -26,9 +26,9 @@ def _choices(db: Session, user: User, trade=None) -> dict:
     }
 
 
-def _sheet(request: Request, db: Session, user: User, *, form: dict, trade=None, error=None):
+def _sheet(request: Request, db: Session, user: User, *, form: dict, trade=None, error=None, blocked=False):
     ctx = _choices(db, user, trade)
-    ctx.update({"user": user, "form": form, "trade": trade, "error": error})
+    ctx.update({"user": user, "form": form, "trade": trade, "error": error, "blocked": blocked})
     template = "partials/fx_sheet.html"
     if not is_htmx(request):
         template = "fx_page.html"
@@ -242,5 +242,5 @@ def delete_trade(request: Request, trade_id: int, user: User = Depends(current_u
         fx_svc.delete(db, user.id, trade_id)
     except ServiceError as exc:
         trade = fx_svc.get(db, user.id, trade_id)
-        return _sheet(request, db, user, form=_form_from(trade), trade=trade, error=str(exc))
+        return _sheet(request, db, user, form=_form_from(trade), trade=trade, error=str(exc), blocked=True)
     return done(request, "/fx")

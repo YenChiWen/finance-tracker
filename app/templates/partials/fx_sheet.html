@@ -17,6 +17,7 @@
 <form class="fx-form sheet-body" method="post" action="{{ action }}"
       {% if not fullpage %}hx-post="{{ action }}" hx-target="#sheet-content"{% endif %}>
   {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  {% include "partials/delete_blocked.html" %}
 
   <div class="seg">
     {% for value, label in [("exchange", "換匯"), ("interest", "外幣利息")] %}

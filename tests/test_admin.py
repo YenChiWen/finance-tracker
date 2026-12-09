@@ -101,3 +101,23 @@ def test_backup_before_change(client, user, bank):
     admin._last_backup = 0.0
     admin._backup_before_change()
     assert list((get_settings().backup_dir / "admin").glob("finance-*.db"))
+
+
+def test_admin_delete_blocked_when_sale_needs_buy(client, user, db):
+    """從資料庫頁刪股票買進也要檢查：後面的賣出不夠就不能刪，並且把原因帶回列表頁。"""
+    import datetime as dt
+
+    from app.models import StockTrade
+    from app.services import stocks
+
+    broker = account_svc.create(db, user.id, "交割戶", AccountType.BANK, use_stock=True)
+    kw = dict(account_id=broker.id, symbol="2330", name="", fee="", tax="", amount="", note="")
+    buy = stocks.create(db, user.id, kind="buy", date=dt.date(2024, 1, 10), shares="100", price="100", **kw)
+    stocks.create(db, user.id, kind="sell", date=dt.date(2024, 1, 20), shares="50", price="110", **kw)
+    login(client, "alice")
+    r = client.delete(f"/admin/stock-trade/delete?pks={buy.id}")
+    assert "error=" in r.text
+    db.expire_all()
+    assert db.get(StockTrade, buy.id) is not None
+    r = client.get("/admin/stock-trade/list?error=" + "不能刪除")
+    assert "alert(" in r.text

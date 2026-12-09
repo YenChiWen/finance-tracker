@@ -6,6 +6,7 @@
 <form class="sheet-body sub-form" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#sheet-content"
       data-names='{{ names_json }}'>
   {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  {% include "partials/delete_blocked.html" %}
   <div class="grid2">
     <label class="field">
       <span class="label">股票代號</span>

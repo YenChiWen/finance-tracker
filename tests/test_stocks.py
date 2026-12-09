@@ -339,3 +339,11 @@ def test_cache_sees_pending_changes(db, user, broker):
                       shares=1000, price="60", fee=0, tax=0, amount=60_000))
     assert len(stocks.list_trades(db, user.id)) == 2
     assert stocks.latest_price(db, user.id, "2330")[0] == Decimal(60)
+
+
+def test_blocked_delete_shows_popup(logged_in, db, user, broker):
+    first = trade(db, user, broker, "buy", shares=100, price="100")
+    trade(db, user, broker, "sell", shares=50, price="110", date=D2)
+    r = logged_in.post(f"/stocks/{first.id}/delete", headers={"HX-Request": "true"})
+    assert "<script>alert(" in r.text and "後面的賣出會不夠" in r.text
+    assert len(stocks.list_trades(db, user.id)) == 2

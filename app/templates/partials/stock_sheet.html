@@ -9,6 +9,7 @@
       {% if not fullpage %}hx-post="{{ action }}" hx-target="#sheet-content"{% endif %}
       data-fee-rules='{{ fee_rules }}' data-day-buys='{{ day_buys }}' data-names='{{ names_json }}'>
   {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  {% include "partials/delete_blocked.html" %}
 
   <div class="seg">
     {% for value, label in kinds.items() %}
