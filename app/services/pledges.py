@@ -200,8 +200,12 @@ def check_consistency(db: Session, user_id: int) -> None:
     trades = stocks.list_trades(db, user_id)
     dates = sorted({t.date for t in trades} | {p.date for p in pledges} | {e.date for p in pledges for e in p.events})
     names = stocks.names(db, user_id)
+    # 交易照日期只跑一遍：每到一天，就把那天（含）以前的交易套用進持股，再檢查那一天
+    book, i = stocks.Book(), 0
     for d in dates:
-        book, _ = stocks.build_book([t for t in trades if t.date <= d])
+        while i < len(trades) and trades[i].date <= d:
+            book.apply(trades[i])
+            i += 1
         locked: dict[tuple[int, str], int] = defaultdict(int)
         for p in pledges:
             if p.date > d:

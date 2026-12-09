@@ -324,3 +324,18 @@ def test_fifo_stock_dividend_spread_over_lots(db, user, broker):
     assert realized[sell.id] == Decimal(63_000 - 50_000)  # 第一批配到 50 股，共 1050 股、成本 50,000
     h = book.get(broker.id, "2330")
     assert h.shares == 1050 and h.cost == Decimal(70_000)
+
+
+def test_cache_sees_pending_changes(db, user, broker):
+    """先讀過（有快取），再新增一筆但還沒 flush，接著讀：結果要和沒有快取時一樣。
+
+    SQLAdmin 會把 sessionmaker 設成 autoflush=False，這裡打開它，模擬查詢會自動寫入的情況。"""
+    from app.models import StockTrade
+
+    db.autoflush = True
+    trade(db, user, broker, "buy", shares=1000, price="50", date=D1)
+    assert len(stocks.list_trades(db, user.id)) == 1
+    db.add(StockTrade(user_id=user.id, date=D2, kind="buy", account_id=broker.id, symbol="2330",
+                      shares=1000, price="60", fee=0, tax=0, amount=60_000))
+    assert len(stocks.list_trades(db, user.id)) == 2
+    assert stocks.latest_price(db, user.id, "2330")[0] == Decimal(60)

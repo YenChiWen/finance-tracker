@@ -18,11 +18,12 @@
 from __future__ import annotations
 
 import datetime as dt
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, event, func, select
 from sqlalchemy.orm import Session
 
 from app.models import AccountType, StockKind, StockPrice, StockTrade
@@ -246,22 +247,56 @@ class Book:
         return Decimal(0)
 
 
+# ---------------------------------------------------------------- 每個請求的快取
+# 一個頁面會查很多次「某天以前的交易」和「某天以前最新的股價」（資產負債表每個月底各一次），
+# 每次都從資料庫重新載入很慢。同一個 Session 裡先載入一次放在 session.info，
+# 只要 Session 有寫入（flush）、commit 或 rollback 就清掉，所以不會讀到舊資料。
+
+_CACHE_KEY = "stocks_cache"
+
+
+def _cache(db: Session) -> dict:
+    # 有還沒寫入（flush）的新增、修改、刪除時，快取可能少了它們：丟掉重讀，
+    # 讓接下來的查詢照常自動寫入（autoflush）再讀，結果和沒有快取時一樣
+    if db.new or db.dirty or db.deleted:
+        db.info.pop(_CACHE_KEY, None)
+        return {}
+    return db.info.setdefault(_CACHE_KEY, {})
+
+
+def _clear_cache(session, *args) -> None:
+    session.info.pop(_CACHE_KEY, None)
+
+
+for _event in ("after_flush", "after_commit", "after_rollback", "after_soft_rollback"):
+    event.listen(Session, _event, _clear_cache)
+
+
+def _all_trades(db: Session, user_id: int, managed: bool | None, account_id: int | None) -> list[StockTrade]:
+    key = ("trades", user_id, managed, account_id)
+    cache = _cache(db)
+    if key not in cache:
+        stmt = select(StockTrade).where(StockTrade.user_id == user_id)
+        if account_id is not None:
+            stmt = stmt.where(StockTrade.account_id == account_id)
+        if managed is not None:
+            from app.models import Account
+
+            stmt = stmt.join(Account, StockTrade.account_id == Account.id).where(Account.managed.is_(managed))
+        # 同一天先處理買進再處理賣出，先賣後買的當沖也配得到
+        sells_last = case((StockTrade.kind == StockKind.SELL.value, 1), else_=0)
+        trades = list(db.scalars(stmt.order_by(StockTrade.date, sells_last, StockTrade.id)).unique())
+        cache[key] = (trades, [t.date for t in trades])
+    return cache[key]
+
+
 def list_trades(db: Session, user_id: int, as_of: dt.date | None = None,
                 managed: bool | None = False, account_id: int | None = None) -> list[StockTrade]:
     """managed：False＝只有你自己的（預設，資產、報表都用這個）；True＝只有代管帳戶；None＝全部。
     account_id：只看某一個交割帳戶（股票頁的帳戶頁籤）。"""
-    stmt = select(StockTrade).where(StockTrade.user_id == user_id)
-    if account_id is not None:
-        stmt = stmt.where(StockTrade.account_id == account_id)
-    if managed is not None:
-        from app.models import Account
-
-        stmt = stmt.join(Account, StockTrade.account_id == Account.id).where(Account.managed.is_(managed))
-    if as_of is not None:
-        stmt = stmt.where(StockTrade.date <= as_of)
-    # 同一天先處理買進再處理賣出，先賣後買的當沖也配得到
-    sells_last = case((StockTrade.kind == StockKind.SELL.value, 1), else_=0)
-    return list(db.scalars(stmt.order_by(StockTrade.date, sells_last, StockTrade.id)).unique())
+    trades, dates = _all_trades(db, user_id, managed, account_id)
+    end = len(trades) if as_of is None else bisect_right(dates, as_of)
+    return trades[:end]
 
 
 def recent_symbols(db: Session, user_id: int, days: int = 60) -> list[str]:
@@ -320,19 +355,43 @@ def build_book(trades: list[StockTrade]) -> tuple[Book, dict[int, Decimal]]:
 # ---------------------------------------------------------------- 股價
 
 
+class _PriceIndex:
+    """某使用者所有股票的「手動股價」和「成交價」，依日期排好，查某天以前最新的股價用二分搜尋。"""
+
+    def __init__(self, db: Session, user_id: int):
+        self.manual: dict[str, list[tuple[dt.date, int, Decimal]]] = defaultdict(list)
+        for p in db.scalars(select(StockPrice).where(StockPrice.user_id == user_id)):
+            self.manual[p.symbol].append((p.date, p.id, Decimal(p.price)))
+        for v in self.manual.values():
+            v.sort(key=lambda x: (x[0], x[1]))
+        self.traded: dict[str, list[tuple[dt.date, Decimal]]] = defaultdict(list)
+        for t in list_trades(db, user_id, managed=None):  # 已依日期排序
+            if t.kind in (StockKind.BUY, StockKind.SELL) and t.price:
+                self.traded[t.symbol].append((t.date, Decimal(t.price)))
+
+    def latest(self, symbol: str, as_of: dt.date | None) -> tuple[Decimal, dt.date] | None:
+        manual = trade = None
+        rows = self.manual.get(symbol)
+        if rows:
+            i = len(rows) if as_of is None else bisect_right([r[0] for r in rows], as_of)
+            if i:
+                manual = (rows[i - 1][2], rows[i - 1][0])
+        rows = self.traded.get(symbol)
+        if rows:
+            i = len(rows) if as_of is None else bisect_right([r[0] for r in rows], as_of)
+            if i:
+                trade = (rows[i - 1][1], rows[i - 1][0])
+        candidates = [c for c in (manual, trade) if c]
+        return max(candidates, key=lambda c: c[1]) if candidates else None
+
+
 def latest_price(db: Session, user_id: int, symbol: str, as_of: dt.date | None = None) -> tuple[Decimal, dt.date] | None:
-    """某天（含）以前最新的股價：你更新的股價，或最近一次買賣的成交價，取比較新的。"""
-    stmt = select(StockPrice).where(StockPrice.user_id == user_id, StockPrice.symbol == symbol)
-    if as_of is not None:
-        stmt = stmt.where(StockPrice.date <= as_of)
-    manual = db.scalars(stmt.order_by(StockPrice.date.desc(), StockPrice.id.desc())).first()
-    trade = None
-    for t in reversed(list_trades(db, user_id, as_of, managed=None)):
-        if t.symbol == symbol and t.kind in (StockKind.BUY, StockKind.SELL) and t.price:
-            trade = (Decimal(t.price), t.date)
-            break
-    candidates = [c for c in [(Decimal(manual.price), manual.date) if manual else None, trade] if c]
-    return max(candidates, key=lambda c: c[1]) if candidates else None
+    """某天（含）以前最新的股價：你更新的股價，或最近一次買賣的成交價，取比較新的（同一天以你更新的為準）。"""
+    cache = _cache(db)
+    key = ("prices", user_id)
+    if key not in cache:
+        cache[key] = _PriceIndex(db, user_id)
+    return cache[key].latest(symbol, as_of)
 
 
 def set_price(db: Session, user_id: int, symbol: str, date: dt.date | None, price) -> None:
