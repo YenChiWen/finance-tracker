@@ -58,6 +58,7 @@ document.addEventListener("htmx:afterSwap", (e) => {
   setupForms(e.detail.target);
   setupFxForms(e.detail.target);
   setupStockForms(e.detail.target);
+  setupAiCopy(e.detail.target);
 });
 
 // ---------------------------------------------------------------- 記帳表單
@@ -334,6 +335,40 @@ function setupStockForms(root) {
   });
 }
 
+// ---------------------------------------------------------------- 複製給 AI
+// 組合「關於我＋資料＋問題＋回答原則」複製到剪貼簿；「關於我」只存在這台裝置的 localStorage，不送到伺服器
+function setupAiCopy(root) {
+  root.querySelectorAll(".ai-copy").forEach((box) => {
+    const bg = box.querySelector("[name=background]");
+    const question = box.querySelector("[name=question]");
+    const data = box.querySelector("[name=data]");
+    const rules = box.querySelector("[name=with_rules]");
+    const KEY = "ai-copy-background";
+    bg.value = localStorage.getItem(KEY) || "";
+    bg.addEventListener("input", () => localStorage.setItem(KEY, bg.value));
+    const pick = () => { question.value = box.querySelector("[name=qtype]:checked")?.value || ""; };
+    box.querySelectorAll("[name=qtype]").forEach((r) => r.addEventListener("change", () => { pick(); question.focus(); }));
+    pick();
+    const compose = () => [
+      bg.value.trim() ? `【關於我】${bg.value.trim()}` : "",
+      "【資料】以下是我去除個資後的財務資料（只有比例，沒有金額）：\n" + data.value.trim(),
+      `【問題】${question.value.trim() || "（請在這裡寫你的問題）"}`,
+      rules.checked ? "【回答方式】" + box.dataset.instructions : "",
+    ].filter(Boolean).join("\n\n");
+    box.querySelector("[data-ai-copy]").addEventListener("click", async () => {
+      const text = compose();
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {  // 不是 https（例如區網 http）時沒有剪貼簿 API：改用舊方法
+        const ta = document.createElement("textarea");
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        document.execCommand("copy"); ta.remove();
+      }
+      box.querySelector("[data-ai-copied]").classList.remove("hidden");
+    });
+  });
+}
+
 // ---------------------------------------------------------------- 拖曳排序
 // <ul data-sortable="網址"> 裡的 <li data-id> 可以按住 .drag-handle 拖曳，放開後把新順序 POST 出去
 function setupSortable(root) {
@@ -384,4 +419,5 @@ document.addEventListener("DOMContentLoaded", () => {
   setupForms(document);
   setupFxForms(document);
   setupStockForms(document);
+  setupAiCopy(document);
 });

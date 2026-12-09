@@ -10,7 +10,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.admin import add_transfer_routes, mount_admin, switch_user
 from app.auth import AdminOnly, LoginRequired
 from app.config import get_settings
-from app.routers import accounts, auth_pages, categories, dashboard, fx, loans, market, properties, recurring, reports, shortcuts, stocks, transactions
+from app.routers import ai_copy, accounts, auth_pages, categories, dashboard, fx, loans, market, properties, recurring, reports, shortcuts, stocks, transactions
 from app.routers import settings as settings_pages
 from app.services.common import ServiceError
 from app.web import templates
@@ -75,6 +75,7 @@ def create_app() -> FastAPI:
         shortcuts.router,
         market.router,
         settings_pages.router,
+        ai_copy.router,
     ):
         app.include_router(router)
     mount_admin(app)  # /admin：直接瀏覽、修改資料表

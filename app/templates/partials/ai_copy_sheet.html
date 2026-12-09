@@ -1,0 +1,36 @@
+<div class="sheet-head">
+  <h2>🤖 複製給 AI：{{ title }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+
+<div class="sheet-body stack ai-copy" data-instructions="{{ instructions }}">
+  <div class="hint">只包含比例、報酬率、利率；沒有金額、股數、帳戶名稱和備註。複製後貼到 Gemini 等 AI 網頁版就能問。</div>
+
+  <label class="field">
+    <span class="label">關於我（選填，只存在這台裝置的瀏覽器）</span>
+    <textarea class="input" name="background" rows="2" style="height:auto;min-height:4em" placeholder="例如：30 多歲上班族，長期投資為主，風險承受度中等，希望 10 年後資產穩定成長"></textarea>
+  </label>
+
+  <div class="field">
+    <span class="label">想問什麼</span>
+    <div class="chips scroll">
+      {% for key, (label, q) in questions.items() %}
+      <input type="radio" name="qtype" id="aq-{{ key }}" value="{{ q }}" {% if loop.first %}checked{% endif %}>
+      <label class="chip" for="aq-{{ key }}">{{ label }}</label>
+      {% endfor %}
+      <input type="radio" name="qtype" id="aq-own" value="">
+      <label class="chip" for="aq-own">自己寫</label>
+    </div>
+    <textarea class="input" name="question" rows="2" style="margin-top:6px;height:auto;min-height:4em"></textarea>
+  </div>
+
+  <label class="field">
+    <span class="label">資料（可以先刪改再複製）</span>
+    <textarea class="input" name="data" rows="12" style="font-size:.85rem;height:auto;min-height:16em">{{ data }}</textarea>
+  </label>
+
+  <label class="row small" style="gap:6px"><input type="checkbox" name="with_rules" checked> 附上回答原則（條列、說明理由、不確定就說）</label>
+
+  <button type="button" class="btn btn-primary btn-block" data-ai-copy>📋 複製</button>
+  <div class="hint income hidden" data-ai-copied>已複製，可以貼到 AI 了。</div>
+</div>

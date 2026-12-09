@@ -1,0 +1,9 @@
+{# 整頁的「複製給 AI」：從連結直接打開時使用 #}
+{% extends "base.html" %}
+{% block title %}複製給 AI · 記帳本{% endblock %}
+{% block body_attrs %}data-page="sheet"{% endblock %}
+{% block content %}
+<div class="card">
+  {% with fullpage=True %}{% include "partials/ai_copy_sheet.html" %}{% endwith %}
+</div>
+{% endblock %}

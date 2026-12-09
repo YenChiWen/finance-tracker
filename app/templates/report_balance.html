@@ -37,7 +37,7 @@
     <span class="label">{{ report.year }} 年資產負債表</span>
     <a href="/reports/balance?year={{ report.year + 1 }}" aria-label="下一年">›</a>
   </div>
-  <p class="small" style="margin:-4px 0 0;text-align:right"><a href="/reports/export.xlsx?year={{ report.year }}" download>⬇️ 匯出 Excel（現金流量表＋資產負債表）</a></p>
+  <p class="small" style="margin:-4px 0 0;text-align:right"><a href="/ai/copy?what=balance" hx-get="/ai/copy?what=balance" hx-target="#sheet-content">🤖 複製給 AI</a> · <a href="/reports/export.xlsx?year={{ report.year }}" download>⬇️ 匯出 Excel（現金流量表＋資產負債表）</a></p>
 
   {% if not n or not report.has_data[-1] %}
   <div class="card empty">
