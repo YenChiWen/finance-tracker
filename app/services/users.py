@@ -41,7 +41,12 @@ def get_by_username(db: Session, username: str) -> User | None:
 
 
 def create_user(
-    db: Session, username: str, password: str, display_name: str = "", seed: bool = True
+    db: Session,
+    username: str,
+    password: str,
+    display_name: str = "",
+    seed: bool = True,
+    is_admin: bool = False,
 ) -> User:
     username = username.strip()
     if not username:
@@ -54,10 +59,11 @@ def create_user(
         username=username,
         password_hash=hash_password(password),
         display_name=display_name or username,
+        is_admin=is_admin,
     )
     db.add(user)
     db.flush()
-    if seed:
+    if seed and not is_admin:
         categories.seed_defaults(db, user.id)
     db.commit()
     return user
@@ -101,3 +107,28 @@ def change_password(db: Session, user: User, current: str, new: str, confirm: st
     if new != confirm:
         raise ServiceError("兩次輸入的新密碼不同")
     set_password(db, user, new)
+
+
+DEFAULT_ADMIN = "admin"
+
+
+def ensure_default_admin(db: Session) -> User | None:
+    """還沒有任何管理員時，建立預設管理員 admin / admin（密碼請盡快用 python -m app.cli set-password admin 改掉）。
+
+    帳號 admin 已經被一般使用者用掉時不建立。回傳新建立的管理員，沒有建立則回傳 None。
+    """
+    from sqlalchemy import select
+
+    if db.scalar(select(User.id).where(User.is_admin.is_(True)).limit(1)) is not None:
+        return None
+    if get_by_username(db, DEFAULT_ADMIN):
+        return None
+    user = User(
+        username=DEFAULT_ADMIN,
+        password_hash=hash_password(DEFAULT_ADMIN),
+        display_name="管理員",
+        is_admin=True,
+    )
+    db.add(user)
+    db.commit()
+    return user

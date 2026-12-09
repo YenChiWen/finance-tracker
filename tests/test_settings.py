@@ -126,3 +126,9 @@ def test_all_nav_items_off(logged_in, db, user):
     assert '<nav class="bottomnav">' not in html
     assert 'class="gear' in html and 'id="sheet"' in html  # 齒輪和記帳視窗都還在
     assert logged_in.get("/reports/balance").status_code == 200
+
+
+def test_settings_shows_version(logged_in):  # noqa: F811
+    from app import __version__
+
+    assert f"v{__version__}" in logged_in.get("/settings").text

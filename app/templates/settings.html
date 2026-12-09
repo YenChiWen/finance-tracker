@@ -66,6 +66,71 @@
     </div>
   </form>
 
+  {# ---------------- 匯出／匯入 ---------------- #}
+  <div>
+    <div class="section-title"><h3>匯出／匯入</h3></div>
+    <div class="card card-pad stack">
+      <div class="small muted">把自己的全部資料存成一個檔案，可以帶到另一套記帳本匯入。</div>
+      <a class="btn btn-block" href="/settings/export">⬇ 匯出我的資料</a>
+    </div>
+    <details class="card card-pad" style="margin-top:12px" {% if io_error %}open{% endif %}>
+      <summary style="cursor:pointer;font-weight:600">匯入資料</summary>
+      <form method="post" action="/settings/import" enctype="multipart/form-data" style="margin-top:14px">
+        {% if io_error %}<div class="alert alert-error" style="margin-bottom:12px">{{ io_error }}</div>{% endif %}
+        <div class="small muted" style="margin-bottom:12px">
+          匯入的資料會成為一個新版本並開始使用；目前的資料會存回它自己的版本，隨時可以在下面切換回去。
+        </div>
+        <input class="input" type="file" name="file" accept=".json,application/json" required>
+        <label class="field" style="margin-top:12px">
+          <span class="label">標籤</span>
+          <input class="input" name="label" maxlength="40" placeholder="例如 舊系統的資料（空白就用檔名）">
+        </label>
+        <div style="margin-top:16px"><button class="btn btn-primary btn-block" type="submit">匯入</button></div>
+      </form>
+    </details>
+    {% if versions %}
+    <div class="card" style="margin-top:12px">
+      <div class="card-pad" style="padding-bottom:0">
+        <div style="font-weight:600">資料版本</div>
+        <div class="small muted" style="margin-top:4px">切換時，目前的資料會先存回它自己的版本，再載入選的那份，不會多出新的版本。</div>
+      </div>
+      <ul class="list">
+        {% for v in versions %}
+        <li class="list-row" style="flex-wrap:wrap;gap:8px">
+          <span class="list-main">
+            <div class="list-title">{{ v.label }}{% if v.active %} <span class="badge">使用中</span>{% endif %}</div>
+            <div class="list-sub">
+              建立 {{ v.created_at.strftime("%Y/%m/%d %H:%M") }}
+              {% if not v.active and v.saved_at %} · 最後存檔 {{ v.saved_at.strftime("%Y/%m/%d %H:%M") }}{% endif %}
+              · 明細 {{ "{:,}".format(v.transactions) }} 筆
+            </div>
+          </span>
+          {% if not v.active %}
+          <form method="post" action="/settings/versions/{{ v.id }}/switch"
+                onsubmit="return confirm('改用「{{ v.label }}」？目前的資料會先存回它自己的版本。')">
+            <button class="btn btn-sm btn-primary" type="submit">改用</button>
+          </form>
+          {% endif %}
+          <details style="width:100%">
+            <summary class="small muted" style="cursor:pointer">改標籤{% if not v.active %}／刪除{% endif %}</summary>
+            <form method="post" action="/settings/versions/{{ v.id }}/rename" style="display:flex;gap:8px;margin-top:8px">
+              <input class="input" name="label" value="{{ v.label }}" maxlength="40" required>
+              <button class="btn btn-sm" type="submit">儲存</button>
+            </form>
+            {% if not v.active %}
+            <form method="post" action="/settings/versions/{{ v.id }}/delete" style="margin-top:8px"
+                  onsubmit="return confirm('刪除「{{ v.label }}」？刪除後無法復原。')">
+              <button class="btn btn-sm btn-danger" type="submit">刪除這個版本</button>
+            </form>
+            {% endif %}
+          </details>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+
   {# ---------------- 帳號 ---------------- #}
   <div>
     <div class="section-title"><h3>帳號</h3><span class="small muted">{{ user.username }}</span></div>
@@ -93,6 +158,7 @@
     </form>
   </div>
 </div>
+<p class="small muted" style="text-align:center;margin:16px 0 0">記帳本 v{{ app_version }}</p>
 
 <script>
   // 超過上限時，把還沒勾的選項鎖起來

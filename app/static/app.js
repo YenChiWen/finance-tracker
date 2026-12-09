@@ -208,6 +208,7 @@ function setupStockForms(root) {
   root.querySelectorAll("form.stock-form").forEach((form) => {
     const rules = JSON.parse(form.dataset.feeRules || "{}");
     const names = JSON.parse(form.dataset.names || "{}");
+    const dayBuys = JSON.parse(form.dataset.dayBuys || "{}");
     const q = (sel) => form.querySelector(sel);
     const num = (el) => parseFloat((el?.value || "").replace(/,/g, ""));
     const fmt = (n) => Math.round(n).toLocaleString("en-US");
@@ -249,7 +250,19 @@ function setupStockForms(root) {
       if (!shares || !price) { q("[data-total]").textContent = "–"; return; }
       const gross = shares * price;
       const fee = Math.max(Math.floor(gross * 0.001425 * parseFloat(rule.discount)), rule.min);
-      const tax = kind === "sell" ? Math.floor(gross * (symbol.startsWith("00") ? 0.001 : 0.003)) : 0;
+      // 當沖：同一天同帳戶有買進，配對到的股數稅率減半（ETF 不減半；降稅到 2027/12/31）
+      const date = q("input[name=date]")?.value || "";
+      const etf = symbol.startsWith("00");
+      const normalRate = etf ? 0.001 : 0.003;
+      const dayRate = !etf && date >= "2017-04-28" && date <= "2027-12-31" ? 0.0015 : normalRate;
+      const dayShares = kind === "sell" ? Math.min(shares, dayBuys[`${accId}|${symbol}|${date}`] || 0) : 0;
+      const tax = kind === "sell"
+        ? Math.floor(price * dayShares * dayRate) + Math.floor(price * (shares - dayShares) * normalRate) : 0;
+      const dtNote = q("[data-day-trade]");
+      if (dtNote) {
+        dtNote.textContent = dayShares ? `當沖 ${dayShares.toLocaleString("en-US")} 股，交易稅以 ${dayRate * 100}% 計` : "";
+        dtNote.classList.toggle("hidden", !dayShares);
+      }
       feeEl.placeholder = `建議 ${fee}`;
       taxEl.placeholder = `建議 ${tax}`;
       const useFee = feeEl.value === "" ? fee : num(feeEl);

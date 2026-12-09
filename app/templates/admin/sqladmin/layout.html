@@ -1,0 +1,31 @@
+{% extends "sqladmin_original/layout.html" %}
+{# 上方列：管理員用頁籤切換要看哪個使用者；一般使用者只顯示自己在看自己的資料 #}
+{% block topbar %}
+{# 左下角 SQLAdmin 內建的登出鍵沒有 block 可以覆寫，用 CSS 藏起來；只留右上角的登出 #}
+<style>aside a[href$="/admin/logout"] { display: none; }</style>
+{% set identity = request.path_params.get("identity") %}
+{% set back = "/admin/" ~ identity ~ "/list" if identity else ("/admin/transfer" if request.url.path.startswith("/admin/transfer") else "/admin/") %}
+<header class="navbar navbar-expand-md d-print-none sticky-top shadow-sm" data-bs-theme="dark">
+  <div class="container-fluid gap-2">
+    {% if request.state.ft_is_admin %}
+      {% if request.state.ft_users %}
+      <ul class="nav nav-pills">
+        {% for uid, label in request.state.ft_users %}
+        <li class="nav-item">
+          <a class="nav-link {% if uid == request.state.ft_scope %}active{% endif %}"
+             href="/admin-switch/{{ uid }}?next={{ back | urlencode }}">{{ label }}</a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <span class="text-secondary">還沒有任何使用者</span>
+      {% endif %}
+    {% else %}
+      <a class="btn btn-outline-light btn-sm" href="/settings">← 回記帳本</a>
+    {% endif %}
+    <form method="post" action="/logout" class="ms-auto">
+      <button class="btn btn-outline-light btn-sm" type="submit">登出</button>
+    </form>
+  </div>
+</header>
+{% endblock %}

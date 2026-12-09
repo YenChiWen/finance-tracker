@@ -74,7 +74,7 @@
           {% set r = s.realized_by_trade.get(t.id) %}
           <tr style="cursor:pointer" hx-get="/stocks/{{ t.id }}/edit" hx-target="#sheet-content">
             <td>{{ t.date.year }}/{{ t.date.month }}/{{ t.date.day }}</td>
-            <td class="{{ 'income' if t.kind in ('sell', 'cash_dividend') }}">{{ kinds[t.kind] }}</td>
+            <td class="{{ 'income' if t.kind in ('sell', 'cash_dividend') }}">{{ kinds[t.kind] }}{% if t.id in s.day_trades %} <span class="badge">當沖{% if s.day_trades[t.id] != t.shares %} {{ "{:,}".format(s.day_trades[t.id]) }}{% endif %}</span>{% endif %}</td>
             <td>{{ "{:,}".format(t.shares) if t.shares else "–" }}</td>
             <td>{{ t.price or "–" }}</td>
             <td class="{{ 'dim' if not t.fee }}">{{ t.fee or "–" }}</td>

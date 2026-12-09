@@ -20,6 +20,7 @@
 ```bash
 cp .env.example .env    # 設定 FINANCE_SECRET_KEY
 docker compose up -d --build
+docker compose exec finance python -m app.cli set-password admin   # 預設管理員 admin/admin，先改密碼
 docker compose exec finance python -m app.cli create-user <帳號>
 ```
 

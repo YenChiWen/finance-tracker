@@ -7,7 +7,7 @@
 
 <form class="stock-form sheet-body" method="post" action="{{ action }}"
       {% if not fullpage %}hx-post="{{ action }}" hx-target="#sheet-content"{% endif %}
-      data-fee-rules='{{ fee_rules }}' data-names='{{ names_json }}'>
+      data-fee-rules='{{ fee_rules }}' data-day-buys='{{ day_buys }}' data-names='{{ names_json }}'>
   {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
 
   <div class="seg">
@@ -17,13 +17,19 @@
     {% endfor %}
   </div>
 
+  <label class="field">
+    <span class="label">日期</span>
+    <input class="input" type="date" name="date" value="{{ form.date }}" required>
+  </label>
+
   <div class="grid2">
     <label class="field">
       <span class="label">股票代號</span>
       <input class="input" name="symbol" value="{{ form.symbol }}" placeholder="例如 2330" autocomplete="off"
              autocapitalize="characters" list="stock-symbols" required>
       <datalist id="stock-symbols">
-        {% for code, n in names.items() %}<option value="{{ code }}">{{ n }}</option>{% endfor %}
+        {# 只列近兩個月有買賣的；其他代號照樣可以直接輸入，名稱會自動帶出 #}
+        {% for code in recent_symbols %}<option value="{{ code }}">{{ names.get(code, "") }}</option>{% endfor %}
       </datalist>
     </label>
     <label class="field">
@@ -65,7 +71,8 @@
         <input class="input" name="tax" value="{{ form.tax }}" inputmode="numeric" placeholder="自動計算" autocomplete="off">
       </label>
     </div>
-    <div class="hint">手續費依交割帳戶的折數自動計算，交易稅：股票 0.3%、ETF 0.1%；跟券商對帳單不同時可以直接改。</div>
+    <div class="hint income hidden" data-day-trade></div>
+    <div class="hint">手續費依交割帳戶的折數自動計算，交易稅：股票 0.3%、ETF 0.1%，同一天同帳戶買賣（當沖）的股票 0.15%；跟券商對帳單不同時可以直接改。</div>
     <div class="card card-pad row" style="box-shadow:none">
       <span class="list-main small muted" data-total-label>交割金額</span>
       <strong data-total>–</strong>
@@ -85,10 +92,6 @@
     <input class="input" name="amount" value="{{ form.amount }}" inputmode="numeric" autocomplete="off">
   </label>
 
-  <label class="field">
-    <span class="label">日期</span>
-    <input class="input" type="date" name="date" value="{{ form.date }}" required>
-  </label>
   <label class="field">
     <span class="label">備註（選填）</span>
     <input class="input" name="note" value="{{ form.note }}" autocomplete="off">

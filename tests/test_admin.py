@@ -4,6 +4,9 @@ from fastapi.testclient import TestClient
 from app import admin, auth
 from app.config import get_settings
 from app.main import app
+from app.models import AccountType
+from app.services import accounts as account_svc
+from app.services import users as user_svc
 from tests.conftest import PASSWORD
 
 
@@ -14,21 +17,87 @@ def client():
         yield c
 
 
+@pytest.fixture
+def boss(db):
+    return user_svc.create_user(db, "boss", PASSWORD, "管理員", is_admin=True)
+
+
+@pytest.fixture
+def bob_bank(db, other_user):
+    return account_svc.create(db, other_user.id, "Bob的銀行", AccountType.BANK)
+
+
+def login(client, name):
+    return client.post("/login", data={"username": name, "password": PASSWORD}, follow_redirects=False)
+
+
 def test_admin_requires_login(client):
     r = client.get("/admin/", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/login"
 
 
-def test_admin_lists_and_edits(client, user, bank):
-    client.post("/login", data={"username": "alice", "password": PASSWORD})
+def test_user_sees_only_own_rows(client, user, bank, bob_bank):
+    login(client, "alice")
     r = client.get("/admin/account/list")
-    assert r.status_code == 200 and "台新" in r.text
-    # 使用者表不顯示密碼雜湊
-    r = client.get(f"/admin/user/details/{user.id}")
-    assert r.status_code == 200 and "pbkdf2" not in r.text and "argon" not in r.text
+    assert r.status_code == 200 and "台新" in r.text and "Bob的銀行" not in r.text
+    assert client.get(f"/admin/account/details/{bob_bank.id}").status_code == 404
+    assert client.get(f"/admin/account/edit/{bob_bank.id}").status_code == 404
+    assert "Bob的銀行" not in client.get("/admin/account/export/csv").text
+    # 下拉選單也只有自己的帳戶
+    r = client.get("/admin/transaction/create")
+    assert r.status_code == 200 and "Bob的銀行" not in r.text
+    # 看不到使用者表
+    assert client.get("/admin/user/list").status_code in (403, 404)
 
+
+def test_user_cannot_delete_others(client, user, bob_bank, db):
+    login(client, "alice")
+    client.delete(f"/admin/account/delete?pks={bob_bank.id}")
+    db.expire_all()
+    from app.models import Account
+    assert db.get(Account, bob_bank.id) is not None
+
+
+def test_admin_tabs_and_scope(client, boss, user, bank, bob_bank, other_user):
+    r = login(client, "boss")
+    assert r.headers["location"] == "/admin/"
+    # 不能記帳
+    r = client.get("/transactions", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/admin/"
+    # 預設看第一個使用者（alice）
+    r = client.get("/admin/account/list")
+    assert "台新" in r.text and "Bob的銀行" not in r.text and "Alice" in r.text and "Bob" in r.text
+    # 切到 bob
+    r = client.get(f"/admin-switch/{other_user.id}?next=/admin/account/list", follow_redirects=False)
+    assert r.headers["location"] == "/admin/account/list"
+    r = client.get("/admin/account/list")
+    assert "Bob的銀行" in r.text and "台新" not in r.text
+    # 管理員看得到使用者表，但沒有密碼
+    r = client.get("/admin/user/list")
+    assert r.status_code == 200 and "alice" in r.text and "pbkdf2" not in r.text
+    # 不能切到管理員自己，也不能跳到站外
+    r = client.get(f"/admin-switch/{boss.id}?next=https://evil.example", follow_redirects=False)
+    assert r.headers["location"] == "/admin/"
+
+
+def test_admin_create_assigns_selected_user(client, boss, user, other_user, db):
+    login(client, "boss")
+    client.get(f"/admin-switch/{other_user.id}")
+    r = client.post("/admin/account/create", data={"name": "新帳戶", "type": "bank", "currency": "TWD",
+                                                     "opening_balance": "0", "opening_date": "2026-01-01"})
+    from app.models import Account
+    acc = db.query(Account).filter_by(name="新帳戶").first()
+    assert acc is not None, r.text[-2000:]
+    assert acc.user_id == other_user.id
+
+
+def test_non_admin_switch_ignored(client, user):
+    login(client, "alice")
+    r = client.get("/admin-switch/1", follow_redirects=False)
+    assert r.headers["location"] == "/login"
+
+
+def test_backup_before_change(client, user, bank):
     admin._last_backup = 0.0
-    r = client.get(f"/admin/account/edit/{bank.id}")
-    assert r.status_code == 200
     admin._backup_before_change()
     assert list((get_settings().backup_dir / "admin").glob("finance-*.db"))

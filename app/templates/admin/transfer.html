@@ -1,0 +1,90 @@
+{% extends "sqladmin/layout.html" %}
+{% block content %}
+{% if not uid %}
+<div class="alert alert-warning">還沒有任何使用者。</div>
+{% else %}
+{% if saved or error %}
+{# 浮起的提示，幾秒後自己消失；網址上的 ?saved= / ?error= 也拿掉，重新整理不會再跳一次 #}
+<style>
+  /* 浮在目前畫面（右側內容區）的正上方中間；寬螢幕扣掉左側選單的寬度 */
+  #ft-toast { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 2000;
+              max-width: min(420px, 90vw); margin: 0; transition: opacity .4s; }
+  @media (min-width: 992px) { #ft-toast { left: calc(50% + 7.5rem); } }
+</style>
+<div id="ft-toast" class="alert {{ 'alert-danger' if error else 'alert-success' }} shadow">
+  {{ error or saved }}
+</div>
+<script>
+  history.replaceState(null, "", location.pathname);
+  setTimeout(() => {
+    const t = document.getElementById("ft-toast");
+    t.style.opacity = "0";
+    setTimeout(() => t.remove(), 400);
+  }, {{ 4000 if error else 1800 }});
+</script>
+{% endif %}
+<div class="row row-cards">
+  <div class="col-md-6">
+    <div class="card"><div class="card-body">
+      <h3 class="card-title">匯出</h3>
+      <p class="text-secondary">把「{{ label }}」的全部資料存成一個 JSON 檔，可以匯入到另一套記帳本。</p>
+      <a class="btn btn-primary" href="/admin-transfer/export"><i class="fa-solid fa-download me-2"></i>匯出 {{ label }} 的資料</a>
+    </div></div>
+  </div>
+  <div class="col-md-6">
+    <div class="card"><div class="card-body">
+      <h3 class="card-title">匯入</h3>
+      <p class="text-secondary">匯入的資料會成為「{{ label }}」的新版本並開始使用；目前的資料會存回它自己的版本，可以在下面切換回去。</p>
+      <form method="post" action="/admin-transfer/import" enctype="multipart/form-data">
+        <input class="form-control mb-3" type="file" name="file" accept=".json,application/json" required>
+        <input class="form-control mb-3" name="label" maxlength="40" placeholder="標籤（空白就用檔名）">
+        <button class="btn btn-primary" type="submit">匯入</button>
+      </form>
+    </div></div>
+  </div>
+  <div class="col-12">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">資料版本</h3>
+        <div class="card-subtitle ms-3 text-secondary">切換時目前的資料會先存回自己的版本，不會多出新的版本</div></div>
+      {% if versions %}
+      <div class="table-responsive">
+        <table class="table card-table table-vcenter">
+          <thead><tr><th>標籤</th><th>建立</th><th>最後存檔</th><th>明細筆數</th><th></th></tr></thead>
+          <tbody>
+          {% for v in versions %}
+          <tr>
+            <td>
+              <form method="post" action="/admin-transfer/versions/{{ v.id }}/rename" class="d-flex gap-2">
+                <input class="form-control form-control-sm" name="label" value="{{ v.label }}" maxlength="40" required style="max-width:220px">
+                <button class="btn btn-sm" type="submit">改標籤</button>
+                {% if v.active %}<span class="badge bg-green-lt align-self-center">使用中</span>{% endif %}
+              </form>
+            </td>
+            <td>{{ v.created_at.strftime("%Y/%m/%d %H:%M") }}</td>
+            <td>{{ v.saved_at.strftime("%Y/%m/%d %H:%M") if v.saved_at and not v.active else "—" }}</td>
+            <td>{{ "{:,}".format(v.transactions) }}</td>
+            <td class="text-end">
+              {% if not v.active %}
+              <form method="post" action="/admin-transfer/versions/{{ v.id }}/switch" class="d-inline"
+                    onsubmit="return confirm('「{{ label }}」改用「{{ v.label }}」？目前的資料會先存回自己的版本。')">
+                <button class="btn btn-sm btn-primary" type="submit">改用</button>
+              </form>
+              <form method="post" action="/admin-transfer/versions/{{ v.id }}/delete" class="d-inline"
+                    onsubmit="return confirm('刪除「{{ v.label }}」？刪除後無法復原。')">
+                <button class="btn btn-sm btn-outline-danger" type="submit">刪除</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="card-body text-secondary">還沒有版本。第一次匯入時，目前的資料會存成「原本的資料」（每人最多 20 個版本）。</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

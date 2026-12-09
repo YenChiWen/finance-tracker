@@ -4,8 +4,12 @@
 - 手續費 = 成交金額 × 0.1425% × 折數，無條件捨去，最低為交割戶設定的最低手續費（預設 20 元）
 - 證券交易稅（只有賣出）= 成交金額 × 0.3%（ETF，代號 00 開頭，為 0.1%），無條件捨去
 - 買進成本 = 成交金額 + 手續費；平均成本含手續費
-- 賣出：依平均成本扣成本，實收金額減成本為已實現損益
-- 現金股利：存入交割戶；股票股利：股數增加、成本不變（平均成本下降）
+- 賣出：先進先出，從最早買進的那批開始扣成本（台灣券商的預設做法），實收金額減成本為已實現損益；
+  持股成本＝還沒賣掉那幾批的成本，平均成本＝持股成本 ÷ 股數
+- 當沖：同一天、同一交割帳戶、同一檔先有買進（或同一天買賣），賣出優先跟當天的買進配對，
+  用當天買進的成本算損益，不動原本的庫存；配對到的股數交易稅減半為 0.15%
+  （現股當沖降稅，2017/4/28～2027/12/31；ETF 本來就是 0.1%，不減半）
+- 現金股利：存入交割戶；股票股利：按各批股數比例加股，成本不變（平均成本下降）
 - 持股以「交割戶 + 股票代號」分開計算
 
 股票是資產之間的轉換，不是消費：不出現在明細，只影響交割戶餘額與資產負債表。
@@ -18,7 +22,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.models import AccountType, StockKind, StockPrice, StockTrade
@@ -28,6 +32,9 @@ from app.services.common import ServiceError
 FEE_RATE = Decimal("0.001425")
 TAX_STOCK = Decimal("0.003")
 TAX_ETF = Decimal("0.001")
+TAX_DAY_TRADE = Decimal("0.0015")
+DAY_TRADE_TAX_FROM = dt.date(2017, 4, 28)
+DAY_TRADE_TAX_UNTIL = dt.date(2027, 12, 31)  # 延長的話改這裡
 
 
 # ---------------------------------------------------------------- 費用
@@ -54,6 +61,25 @@ def calc_fee(gross: Decimal, acc) -> int:
 
 def calc_tax(gross: Decimal, symbol: str) -> int:
     return int((gross * tax_rate(symbol)).to_integral_value(rounding=ROUND_DOWN))
+
+
+def day_trade_rate(symbol: str, date: dt.date) -> Decimal:
+    """當沖配對到的股數用的稅率；ETF 或不在降稅期間就和一般一樣。"""
+    if symbol.startswith("00") or not (DAY_TRADE_TAX_FROM <= date <= DAY_TRADE_TAX_UNTIL):
+        return tax_rate(symbol)
+    return TAX_DAY_TRADE
+
+
+def calc_sell_tax(price: Decimal, shares: int, day_shares: int, symbol: str, date: dt.date) -> int:
+    """賣出交易稅：當沖配對到的 day_shares 股用當沖稅率，其餘用一般稅率。"""
+    day_shares = max(0, min(day_shares, shares))
+    rest = shares - day_shares
+    tax = Decimal(0)
+    if day_shares:
+        tax += (price * day_shares * day_trade_rate(symbol, date)).to_integral_value(rounding=ROUND_DOWN)
+    if rest:
+        tax += (price * rest * tax_rate(symbol)).to_integral_value(rounding=ROUND_DOWN)
+    return int(tax)
 
 
 def parse_price(value) -> Decimal:
@@ -105,30 +131,79 @@ def fmt_int(value: Decimal | int | None, signed=False) -> str:
 
 
 @dataclass
+class Lot:
+    """一批買進（還沒賣掉的部分）。成本含買進手續費。"""
+
+    date: dt.date
+    shares: int
+    cost: Decimal
+
+
+@dataclass
 class Holding:
+    """某交割帳戶的某一檔。持股依買進批次記錄，賣出照先進先出扣。"""
+
     account_id: int
     symbol: str
     name: str = ""
-    shares: int = 0
-    cost: Decimal = Decimal(0)  # 含買進手續費
+    lots: list[Lot] = field(default_factory=list)
     realized: Decimal = Decimal(0)
     dividends: int = 0  # 累計現金股利
 
     @property
+    def shares(self) -> int:
+        return sum(lot.shares for lot in self.lots)
+
+    @property
+    def cost(self) -> Decimal:
+        """還沒賣掉那幾批的成本（含買進手續費）。"""
+        return sum((lot.cost for lot in self.lots), Decimal(0))
+
+    @property
     def avg_cost(self) -> Decimal | None:
-        return self.cost / self.shares if self.shares else None
+        shares = self.shares
+        return self.cost / shares if shares else None
 
     def break_even(self, acc) -> Decimal | None:
         """全部賣出剛好不賺不賠的價格（扣掉賣出手續費與交易稅）。"""
-        if not self.shares:
+        shares = self.shares
+        if not shares:
             return None
         keep = 1 - FEE_RATE * discount_of(acc) - tax_rate(self.symbol)
-        return self.cost / (self.shares * keep)
+        return self.cost / (shares * keep)
+
+    def _take(self, lots: list[Lot], shares: int) -> Decimal:
+        """從 lots（依序）扣掉 shares 股，回傳扣掉的成本。"""
+        out = Decimal(0)
+        for lot in lots:
+            if not shares:
+                break
+            take = min(shares, lot.shares)
+            part = lot.cost if take == lot.shares else lot.cost * take / lot.shares
+            lot.shares -= take
+            lot.cost -= part
+            out += part
+            shares -= take
+        self.lots = [lot for lot in self.lots if lot.shares]
+        return out
+
+    def add_stock_dividend(self, shares: int) -> None:
+        """配股：按各批股數比例分配，總成本不變（尾數給最後一批）。"""
+        total = self.shares
+        if not total:
+            return
+        left = shares
+        for lot in self.lots[:-1]:
+            extra = shares * lot.shares // total
+            lot.shares += extra
+            left -= extra
+        self.lots[-1].shares += left
 
 
 @dataclass
 class Book:
     holdings: dict[tuple[int, str], Holding] = field(default_factory=dict)
+    day_trades: dict[int, int] = field(default_factory=dict)  # 賣出 id → 當沖配對到的股數
 
     def get(self, account_id: int, symbol: str) -> Holding:
         key = (account_id, symbol)
@@ -137,25 +212,34 @@ class Book:
         return self.holdings[key]
 
     def apply(self, t: StockTrade) -> Decimal:
-        """套用一筆紀錄，回傳這筆的已實現損益。"""
+        """套用一筆紀錄，回傳這筆的已實現損益。
+
+        賣出：先跟同一天的買進配對（當沖），其餘從最早買進的那批開始扣（先進先出）。"""
         h = self.get(t.account_id, t.symbol)
         if t.name:
             h.name = t.name
         if t.kind == StockKind.BUY:
-            h.shares += t.shares
-            h.cost += Decimal(t.amount)
+            h.lots.append(Lot(t.date, t.shares, Decimal(t.amount)))
         elif t.kind == StockKind.STOCK_DIVIDEND:
-            h.shares += t.shares
+            if h.lots:
+                h.add_stock_dividend(t.shares)
+            else:  # 沒有持股卻配股（資料不完整）：當作零成本的一批
+                h.lots.append(Lot(t.date, t.shares, Decimal(0)))
         elif t.kind == StockKind.CASH_DIVIDEND:
             h.dividends += t.amount
         elif t.kind == StockKind.SELL:
-            if t.shares > h.shares:
+            held = h.shares
+            if t.shares > held:
                 raise ServiceError(
-                    f"{t.date:%Y/%m/%d} 賣出 {t.symbol} {t.shares:,} 股，但當時只有 {h.shares:,} 股"
+                    f"{t.date:%Y/%m/%d} 賣出 {t.symbol} {t.shares:,} 股，但當時只有 {held:,} 股"
                 )
-            cost_out = h.cost / h.shares * t.shares
-            h.shares -= t.shares
-            h.cost = h.cost - cost_out if h.shares else Decimal(0)
+            today = [lot for lot in h.lots if lot.date == t.date]
+            matched = min(t.shares, sum(lot.shares for lot in today))
+            cost_out = h._take(today, matched) if matched else Decimal(0)
+            if matched:
+                self.day_trades[t.id] = matched
+            if t.shares - matched:
+                cost_out += h._take(list(h.lots), t.shares - matched)
             gain = Decimal(t.amount) - cost_out
             h.realized += gain
             return gain
@@ -175,7 +259,53 @@ def list_trades(db: Session, user_id: int, as_of: dt.date | None = None,
         stmt = stmt.join(Account, StockTrade.account_id == Account.id).where(Account.managed.is_(managed))
     if as_of is not None:
         stmt = stmt.where(StockTrade.date <= as_of)
-    return list(db.scalars(stmt.order_by(StockTrade.date, StockTrade.id)).unique())
+    # 同一天先處理買進再處理賣出，先賣後買的當沖也配得到
+    sells_last = case((StockTrade.kind == StockKind.SELL.value, 1), else_=0)
+    return list(db.scalars(stmt.order_by(StockTrade.date, sells_last, StockTrade.id)).unique())
+
+
+def recent_symbols(db: Session, user_id: int, days: int = 60) -> list[str]:
+    """最近 days 天有買賣的股票代號，最近交易的排前面（給表單的代號建議清單）。"""
+    since = dt.date.today() - dt.timedelta(days=days)
+    rows = db.execute(
+        select(StockTrade.symbol, func.max(StockTrade.date))
+        .where(StockTrade.user_id == user_id, StockTrade.date >= since,
+               StockTrade.kind.in_([StockKind.BUY.value, StockKind.SELL.value]))
+        .group_by(StockTrade.symbol)
+        .order_by(func.max(StockTrade.date).desc(), StockTrade.symbol)
+    ).all()
+    return [r[0] for r in rows]
+
+
+def day_buy_map(db: Session, user_id: int, exclude_id: int | None = None, days: int = 120) -> dict[str, int]:
+    """最近 days 天每個「帳戶|代號|日期」還能當沖配對的買進股數，給表單試算交易稅。"""
+    since = dt.date.today() - dt.timedelta(days=days)
+    out: dict[str, int] = defaultdict(int)
+    rows = db.execute(
+        select(StockTrade.id, StockTrade.kind, StockTrade.account_id, StockTrade.symbol, StockTrade.date, StockTrade.shares)
+        .where(StockTrade.user_id == user_id, StockTrade.date >= since,
+               StockTrade.kind.in_([StockKind.BUY.value, StockKind.SELL.value]))
+    ).all()
+    for i, kind, acc, symbol, date, n in rows:
+        if i == exclude_id:
+            continue
+        out[f"{acc}|{symbol}|{date.isoformat()}"] += n if kind == StockKind.BUY.value else -n
+    return {k: v for k, v in out.items() if v > 0}
+
+
+def day_buy_shares(db: Session, user_id: int, account_id: int, symbol: str, date: dt.date,
+                   exclude_id: int | None = None) -> int:
+    """這一天這個帳戶這一檔，還能拿來當沖配對的買進股數（當天買進 − 當天其他賣出）。"""
+    rows = db.execute(
+        select(StockTrade.id, StockTrade.kind, StockTrade.shares).where(
+            StockTrade.user_id == user_id, StockTrade.account_id == account_id,
+            StockTrade.symbol == symbol, StockTrade.date == date,
+            StockTrade.kind.in_([StockKind.BUY.value, StockKind.SELL.value]),
+        )
+    ).all()
+    buys = sum(n for i, k, n in rows if k == StockKind.BUY.value)
+    sells = sum(n for i, k, n in rows if k == StockKind.SELL.value and i != exclude_id)
+    return max(0, buys - sells)
 
 
 def build_book(trades: list[StockTrade]) -> tuple[Book, dict[int, Decimal]]:
@@ -354,7 +484,7 @@ def settlement_accounts(db: Session, user_id: int, keep_account_id: int | None =
 
 
 def _validated(db: Session, user_id: int, *, kind, date, account_id, symbol, name, shares, price,
-               fee, tax, amount, note, keep_account_id=None) -> dict:
+               fee, tax, amount, note, keep_account_id=None, trade_id=None) -> dict:
     if date is None:
         raise ServiceError("請選擇日期")
     try:
@@ -386,7 +516,9 @@ def _validated(db: Session, user_id: int, *, kind, date, account_id, symbol, nam
         tax_value = 0
         if kind == StockKind.SELL:
             tax_value = parse_int(tax, "交易稅", allow_blank=True)
-            tax_value = calc_tax(gross, symbol) if tax_value is None else tax_value
+            if tax_value is None:
+                day = day_buy_shares(db, user_id, acc.id, symbol, date, exclude_id=trade_id)
+                tax_value = calc_sell_tax(p, n, day, symbol, date)
         gross_int = int(gross.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         total = gross_int + fee_value if kind == StockKind.BUY else gross_int - fee_value - tax_value
         if total <= 0:
@@ -435,6 +567,7 @@ def get(db: Session, user_id: int, trade_id: int) -> StockTrade:
 def update(db: Session, user_id: int, trade_id: int, **kwargs) -> StockTrade:
     trade = get(db, user_id, trade_id)
     kwargs.setdefault("keep_account_id", trade.account_id)
+    kwargs.setdefault("trade_id", trade.id)
     for key, value in _validated(db, user_id, **kwargs).items():
         setattr(trade, key, value)
     try:
@@ -530,6 +663,7 @@ class SymbolSummary:
     name: str
     trades: list[StockTrade]  # 由新到舊
     realized_by_trade: dict[int, Decimal]
+    day_trades: dict[int, int]  # 賣出 id → 當沖股數
     positions: list[Position]  # 目前仍持有的（依交割帳戶）
     shares: int
     cost: Decimal
@@ -583,6 +717,7 @@ def symbol_summary(db: Session, user_id: int, symbol: str, managed: bool = False
         name=names(db, user_id).get(symbol, ""),
         trades=list(reversed(mine)),
         realized_by_trade={t.id: realized[t.id] for t in mine if t.id in realized},
+        day_trades={t.id: book.day_trades[t.id] for t in mine if t.id in book.day_trades},
         positions=positions,
         shares=sum(h.shares for h in holdings),
         cost=sum((h.cost for h in holdings), Decimal(0)),

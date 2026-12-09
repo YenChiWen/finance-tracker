@@ -284,7 +284,7 @@
           <span class="list-main">
             <div class="list-title">{{ kinds[t.kind] }} {{ t.name or t.symbol }} <span class="muted small">{{ t.symbol }}</span></div>
             <div class="list-sub">
-              {% if t.kind in ("buy", "sell") %}{{ "{:,}".format(t.shares) }} 股 × {{ t.price }} · 手續費 {{ t.fee }}{% if t.tax %} · 稅 {{ t.tax }}{% endif %}
+              {% if t.kind in ("buy", "sell") %}{% if t.id in day_trades %}<span class="badge">當沖{% if day_trades[t.id] != t.shares %} {{ "{:,}".format(day_trades[t.id]) }} 股{% endif %}</span> {% endif %}{{ "{:,}".format(t.shares) }} 股 × {{ t.price }} · 手續費 {{ t.fee }}{% if t.tax %} · 稅 {{ t.tax }}{% endif %}
               {% elif t.kind == "stock_dividend" %}配 {{ "{:,}".format(t.shares) }} 股
               {% else %}現金股利{% endif %}{% if not account %} · {{ t.account.name }}{% endif %}
             </div>

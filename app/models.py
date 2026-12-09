@@ -21,6 +21,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -104,6 +105,8 @@ class User(TimestampMixin, Base):
     display_name: Mapped[str] = mapped_column(String(64), default="")
     # 個人設定（JSON），例如 {"nav": ["transactions", "reports"]}
     preferences: Mapped[str] = mapped_column(Text, default="{}", server_default="{}")
+    # 管理員：只能進 /admin 看、改所有使用者的資料，不能記帳
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
 
     @property
     def prefs(self) -> dict:

@@ -31,7 +31,7 @@ def login(
             auth.clear_failures(key)
             request.session.clear()
             request.session["user_id"] = user.id
-            return RedirectResponse("/transactions", status_code=303)
+            return RedirectResponse("/admin/" if user.is_admin else "/transactions", status_code=303)
         auth.record_failure(key)
         error = "帳號或密碼錯誤"
     return templates.TemplateResponse(

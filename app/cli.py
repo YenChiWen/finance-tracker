@@ -2,6 +2,7 @@
 
     python -m app.cli migrate                 # 建立或升級資料庫結構
     python -m app.cli create-user <帳號>      # 建立使用者（會詢問密碼）
+    python -m app.cli create-user <帳號> --admin  # 建立管理員（只能進 /admin）
     python -m app.cli set-password <帳號>     # 重設密碼
     python -m app.cli backup                  # 備份資料庫
     python -m app.cli init-demo               # 建立示範帳號與示範資料（./start.sh --demo 會自動執行）
@@ -28,6 +29,9 @@ def migrate() -> None:
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "migrations"))
     command.upgrade(cfg, "head")
+    with session_factory()() as db:
+        if user_svc.ensure_default_admin(db):
+            print("已建立預設管理員 admin（密碼 admin），請盡快用 set-password admin 改密碼")
 
 
 def _ask_password() -> str:
@@ -44,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("create-user", help="建立使用者")
     p.add_argument("username")
     p.add_argument("--display-name", default="")
+    p.add_argument("--admin", action="store_true", help="管理員：只能進 /admin，不能記帳")
     p = sub.add_parser("set-password", help="重設密碼")
     p.add_argument("username")
     sub.add_parser("backup", help="備份資料庫")
@@ -56,8 +61,10 @@ def main(argv: list[str] | None = None) -> int:
             print("資料庫已是最新結構")
         elif args.cmd == "create-user":
             with session_factory()() as db:
-                user = user_svc.create_user(db, args.username, _ask_password(), args.display_name)
-            print(f"已建立使用者 {user.username}（含預設分類）")
+                user = user_svc.create_user(
+                    db, args.username, _ask_password(), args.display_name, is_admin=args.admin
+                )
+            print(f"已建立管理員 {user.username}" if user.is_admin else f"已建立使用者 {user.username}（含預設分類）")
         elif args.cmd == "set-password":
             with session_factory()() as db:
                 user = user_svc.get_by_username(db, args.username)

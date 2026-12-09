@@ -7,7 +7,7 @@ from fastapi import Request, Response
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from app import nav
+from app import __version__, nav
 from app.config import get_settings
 from app.services import demo
 from app.services.common import ServiceError
@@ -56,6 +56,7 @@ def wan(value: int) -> str:
 
 templates.env.filters["wan"] = wan
 templates.env.globals["demo_mode"] = get_settings().demo_mode
+templates.env.globals["app_version"] = __version__
 templates.env.globals["demo_login"] = (demo.DEMO_USERNAME, demo.DEMO_PASSWORD)
 
 

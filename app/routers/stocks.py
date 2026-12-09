@@ -36,9 +36,12 @@ def _sheet(request: Request, db: Session, user: User, *, form: dict, trade=None,
         a.id: {"discount": str(stock_svc.discount_of(a)), "min": a.stock_min_fee, "fixed": a.stock_fixed_fee} for a in accounts
     }
     names = stock_svc.names(db, user.id)
+    # 給 JavaScript 判斷當沖：某帳戶|代號|日期 → 當天還能配對的買進股數（編輯時不算自己）
+    day_buys = stock_svc.day_buy_map(db, user.id, exclude_id=trade.id if trade else None)
     ctx = {
         "user": user, "form": form, "trade": trade, "error": error, "accounts": accounts,
-        "fee_rules": json.dumps(fee_rules), "names": names, "names_json": json.dumps(names, ensure_ascii=False),
+        "fee_rules": json.dumps(fee_rules), "day_buys": json.dumps(day_buys), "names": names,
+        "recent_symbols": stock_svc.recent_symbols(db, user.id), "names_json": json.dumps(names, ensure_ascii=False),
         **FMT,
     }
     template = "partials/stock_sheet.html" if is_htmx(request) else "stock_page.html"
@@ -113,7 +116,7 @@ def stocks_page(
     year_stats = stock_svc.year_stats(db, user.id, year, **scope)
     stat = year_stats[mon - 1]
     trades = list(reversed(stock_svc.trades_in_month(db, user.id, year, mon, **scope)))
-    _, realized = stock_svc.build_book(stock_svc.list_trades(db, user.id, **scope))
+    book, realized = stock_svc.build_book(stock_svc.list_trades(db, user.id, **scope))
     tab_accounts = stock_svc.trading_accounts(db, user.id)
     own = [a for a in tab_accounts if not a.managed]
     managed_accs = [a for a in tab_accounts if a.managed]
@@ -127,7 +130,7 @@ def stocks_page(
         request,
         "stocks.html",
         {
-            "user": user, "ov": ov, "stat": stat, "year_stats": year_stats,
+            "day_trades": book.day_trades, "user": user, "ov": ov, "stat": stat, "year_stats": year_stats,
             "year_totals": {
                 "bought": sum(s.bought for s in year_stats), "sold": sum(s.sold for s in year_stats),
                 "dividends": sum(s.dividends for s in year_stats), "fees": sum(s.fees for s in year_stats),
@@ -174,6 +177,18 @@ def new_trade(
     return _sheet(request, db, user, form=form)
 
 
+def _back(request: Request) -> str:
+    """存檔後回到原本在看的股票頁（帳戶頁籤、月份、個股頁…），不是一律回「全部」。"""
+    from urllib.parse import urlsplit
+
+    for header in ("HX-Current-URL", "referer"):
+        url = urlsplit(request.headers.get(header, ""))
+        path = url.path.rstrip("/")
+        if path.startswith("/stocks") and path != "/stocks/new" and not path.endswith("/edit"):
+            return path + (f"?{url.query}" if url.query else "")
+    return "/stocks"
+
+
 @router.post("")
 def create_trade(
     request: Request,
@@ -188,7 +203,7 @@ def create_trade(
         stock_svc.create(db, user.id, **_kwargs(raw))
     except ServiceError as exc:
         return _sheet(request, db, user, form=raw, error=str(exc))
-    return done(request, "/stocks")
+    return done(request, _back(request))
 
 
 # ---------------------------------------------------------------- 質押（放在 /{id} 之前）
@@ -396,7 +411,7 @@ def save_price(
             request, "partials/stock_price_sheet.html",
             {"user": user, "symbol": symbol, "name": "", "current": price, "today": dt.date.today(), "error": str(exc)},
         )
-    return done(request, "/stocks")
+    return done(request, _back(request))
 
 
 # ---------------------------------------------------------------- 編輯、刪除
@@ -654,7 +669,7 @@ def update_trade(
         stock_svc.update(db, user.id, trade_id, **_kwargs(raw))
     except ServiceError as exc:
         return _sheet(request, db, user, form=raw, trade=stock_svc.get(db, user.id, trade_id), error=str(exc))
-    return done(request, "/stocks")
+    return done(request, _back(request))
 
 
 @router.post("/{trade_id}/delete")
@@ -664,5 +679,5 @@ def delete_trade(request: Request, trade_id: int, user: User = Depends(current_u
     except ServiceError as exc:
         trade = stock_svc.get(db, user.id, trade_id)
         return _sheet(request, db, user, form=_form_from(trade), trade=trade, error=str(exc))
-    return done(request, "/stocks")
+    return done(request, _back(request))
 

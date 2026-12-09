@@ -22,12 +22,18 @@ class LoginRequired(Exception):
     """未登入時拋出，由 main.py 轉成導向登入頁。"""
 
 
+class AdminOnly(Exception):
+    """管理員帳號不能記帳，由 main.py 轉成導向 /admin。"""
+
+
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user_id = request.session.get("user_id")
     user = db.get(User, user_id) if user_id else None
     if user is None:
         request.session.clear()
         raise LoginRequired()
+    if user.is_admin:
+        raise AdminOnly()
     return user
 
 

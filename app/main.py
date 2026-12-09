@@ -7,8 +7,8 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.admin import mount_admin
-from app.auth import LoginRequired
+from app.admin import add_transfer_routes, mount_admin, switch_user
+from app.auth import AdminOnly, LoginRequired
 from app.config import get_settings
 from app.routers import accounts, auth_pages, categories, dashboard, fx, loans, market, properties, recurring, reports, shortcuts, stocks, transactions
 from app.routers import settings as settings_pages
@@ -24,7 +24,7 @@ def create_app() -> FastAPI:
         secret_key=settings.secret_key,
         # 示範模式用不同的 cookie，避免示範帳號的登入狀態被拿去登入真正的資料庫
         session_cookie="finance_demo_session" if settings.demo_mode else "finance_session",
-        max_age=60 * 60 * 24 * 30,
+        max_age=60 * 60 * 24 * 7,
         same_site="lax",
         https_only=settings.secure_cookies,
     )
@@ -35,6 +35,12 @@ def create_app() -> FastAPI:
         if request.headers.get("HX-Request") == "true":
             return RedirectResponse("/login", status_code=200, headers={"HX-Redirect": "/login"})
         return RedirectResponse("/login", status_code=303)
+
+    @app.exception_handler(AdminOnly)
+    async def _admin_only(request: Request, _exc: AdminOnly):
+        if request.headers.get("HX-Request") == "true":
+            return RedirectResponse("/admin/", status_code=200, headers={"HX-Redirect": "/admin/"})
+        return RedirectResponse("/admin/", status_code=303)
 
     @app.exception_handler(ServiceError)
     async def _service_error(request: Request, exc: ServiceError):
@@ -72,6 +78,8 @@ def create_app() -> FastAPI:
     ):
         app.include_router(router)
     mount_admin(app)  # /admin：直接瀏覽、修改資料表
+    app.add_api_route("/admin-switch/{uid}", switch_user, methods=["GET"], include_in_schema=False)
+    add_transfer_routes(app)
     return app
 
 

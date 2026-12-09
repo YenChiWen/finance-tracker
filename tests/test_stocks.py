@@ -215,3 +215,112 @@ def test_managed_account_is_kept_out_of_my_numbers(db, user, broker, client, log
     assert "2317" in page and "代管" in page
     assert "2317" not in client.get("/stocks").text.split("目前持股")[1].split("每月")[0]
     assert "代管，不計入" in client.get("/accounts").text
+
+
+# ---------------------------------------------------------------- 當沖
+
+
+def test_day_trade_tax_halved_and_matched_to_same_day_buy(db, user, broker):
+    trade(db, user, broker, "buy", shares=1000, price="50", date=D1, fee="0")  # 原本庫存，成本 50
+    buy = trade(db, user, broker, "buy", shares=1000, price="60", date=D2, fee="0")
+    sell = trade(db, user, broker, "sell", shares=1000, price="61", date=D2, fee="0")
+    assert sell.tax == 91  # 61,000 × 0.15%
+    book, realized = stocks.build_book(stocks.list_trades(db, user.id))
+    assert book.day_trades == {sell.id: 1000}
+    assert realized[sell.id] == Decimal(61_000 - 91 - buy.amount)  # 跟當天買進配對
+    h = book.get(broker.id, "2330")
+    assert h.shares == 1000 and h.cost == Decimal(50_000)  # 原本庫存的成本不變
+
+
+def test_partial_day_trade(db, user, broker):
+    trade(db, user, broker, "buy", shares=2000, price="50", date=D1, fee="0")
+    trade(db, user, broker, "buy", shares=1000, price="60", date=D2, fee="0")
+    sell = trade(db, user, broker, "sell", shares=3000, price="61", date=D2, fee="0")
+    assert sell.tax == 91 + 366  # 1000 股當沖 0.15% + 2000 股一般 0.3%
+    book, realized = stocks.build_book(stocks.list_trades(db, user.id))
+    assert book.day_trades[sell.id] == 1000
+    assert realized[sell.id] == Decimal(sell.amount - 60_000 - 100_000)
+    assert book.get(broker.id, "2330").shares == 0
+
+
+def test_sell_first_day_trade(db, user, broker):
+    """先賣後買：同一天的賣出排在買進之後處理，一樣算當沖。"""
+    trade(db, user, broker, "buy", shares=1000, price="50", date=D1, fee="0")
+    sell = trade(db, user, broker, "sell", shares=1000, price="61", date=D2, fee="0", tax="91")
+    buy = trade(db, user, broker, "buy", shares=1000, price="60", date=D2, fee="0")
+    book, realized = stocks.build_book(stocks.list_trades(db, user.id))
+    assert book.day_trades == {sell.id: 1000}
+    assert realized[sell.id] == Decimal(sell.amount - buy.amount)
+    assert book.get(broker.id, "2330").cost == Decimal(50_000)
+
+
+def test_etf_and_other_days_not_halved(db, user, broker):
+    trade(db, user, broker, "buy", "0050", 1000, "100", date=D2, fee="0")
+    etf = trade(db, user, broker, "sell", "0050", 1000, "100", date=D2, fee="0")
+    assert etf.tax == 100  # ETF 還是 0.1%
+    trade(db, user, broker, "buy", shares=1000, price="50", date=D1, fee="0")
+    other_day = trade(db, user, broker, "sell", shares=1000, price="50", date=D2, fee="0")
+    assert other_day.tax == 150  # 不同天，0.3%
+    assert stocks.calc_sell_tax(Decimal(50), 1000, 1000, "2330", dt.date(2028, 1, 3)) == 150  # 降稅期滿
+
+
+def test_edit_sell_keeps_day_trade_tax(db, user, broker):
+    trade(db, user, broker, "buy", shares=1000, price="60", date=D2, fee="0")
+    sell = trade(db, user, broker, "sell", shares=1000, price="61", date=D2, fee="0")
+    stocks.update(db, user.id, sell.id, kind="sell", date=D2, account_id=broker.id, symbol="2330", name="",
+                  shares="1000", price="62", fee="0", tax="", amount="", note="")
+    assert sell.tax == 93  # 62,000 × 0.15%，不會把自己算成「已經賣掉」
+
+
+def test_recent_symbols_only_last_two_months(db, user, broker):
+    today = dt.date.today()
+    trade(db, user, broker, "buy", "2330", 1000, "10", date=today - dt.timedelta(days=100))
+    trade(db, user, broker, "buy", "2317", 1000, "10", date=today - dt.timedelta(days=30))
+    trade(db, user, broker, "buy", "0050", 1000, "10", date=today - dt.timedelta(days=3))
+    assert stocks.recent_symbols(db, user.id) == ["0050", "2317"]
+
+
+def test_save_returns_to_current_stock_page(logged_in, db, user, broker):  # noqa: F811
+    data = {"kind": "buy", "date": "2024-01-10", "account_id": str(broker.id), "symbol": "2330",
+            "shares": "1000", "price": "10"}
+    here = f"http://testserver/stocks?account={broker.id}&month=2024-01"
+    r = logged_in.post("/stocks", data=data, headers={"HX-Request": "true", "HX-Current-URL": here})
+    assert r.headers.get("HX-Refresh") == "true"  # 同一頁 → 重新整理，不跳到「全部」
+    r = logged_in.post("/stocks", data=data, headers={"HX-Request": "true",
+                                                       "HX-Current-URL": "http://testserver/stocks/new"})
+    assert r.headers["HX-Redirect"] == "/stocks"
+
+
+# ---------------------------------------------------------------- 先進先出
+
+
+def test_fifo_sells_oldest_lot_first(db, user, broker):
+    trade(db, user, broker, "buy", shares=1000, price="50", date=D1, fee="0")
+    trade(db, user, broker, "buy", shares=1000, price="70", date=D2, fee="0")
+    sell = trade(db, user, broker, "sell", shares=1000, price="60", date=D3, fee="0", tax="0")
+    book, realized = stocks.build_book(stocks.list_trades(db, user.id))
+    assert realized[sell.id] == Decimal(60_000 - 50_000)  # 扣最早那批（50 元）
+    h = book.get(broker.id, "2330")
+    assert h.shares == 1000 and h.cost == Decimal(70_000) and h.avg_cost == Decimal(70)
+
+
+def test_fifo_partial_lot_and_across_lots(db, user, broker):
+    trade(db, user, broker, "buy", shares=1000, price="50", date=D1, fee="0")
+    trade(db, user, broker, "buy", shares=1000, price="70", date=D2, fee="0")
+    s1 = trade(db, user, broker, "sell", shares=500, price="60", date=D3, fee="0", tax="0")
+    s2 = trade(db, user, broker, "sell", shares=1000, price="60", date=D3 + dt.timedelta(days=1), fee="0", tax="0")
+    book, realized = stocks.build_book(stocks.list_trades(db, user.id))
+    assert realized[s1.id] == Decimal(30_000 - 25_000)
+    assert realized[s2.id] == Decimal(60_000 - 25_000 - 35_000)  # 第一批剩 500 股 + 第二批 500 股
+    assert book.get(broker.id, "2330").cost == Decimal(35_000)
+
+
+def test_fifo_stock_dividend_spread_over_lots(db, user, broker):
+    trade(db, user, broker, "buy", shares=1000, price="50", date=D1, fee="0")
+    trade(db, user, broker, "buy", shares=1000, price="70", date=D2, fee="0")
+    trade(db, user, broker, "stock_dividend", shares=100, date=D2 + dt.timedelta(days=1))
+    sell = trade(db, user, broker, "sell", shares=1050, price="60", date=D3, fee="0", tax="0")
+    book, realized = stocks.build_book(stocks.list_trades(db, user.id))
+    assert realized[sell.id] == Decimal(63_000 - 50_000)  # 第一批配到 50 股，共 1050 股、成本 50,000
+    h = book.get(broker.id, "2330")
+    assert h.shares == 1050 and h.cost == Decimal(70_000)
