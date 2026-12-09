@@ -24,6 +24,8 @@ FMT = {
     "fmt_int": stock_svc.fmt_int,
     "fmt_price": stock_svc.fmt_price,
     "fmt_pct": stock_svc.fmt_pct,
+    "fmt_shares": stock_svc.fmt_shares,
+    "cur_sign": {"USD": "US$", "JPY": "¥"},
     "levels": {"danger": ("expense", "低於 130%，可能被追繳"), "warn": ("", "低於 166%，留意"), "ok": ("income", ""), "": ("muted", "")},
     "kinds": STOCK_KIND_LABELS,
 }
@@ -33,7 +35,8 @@ def _sheet(request: Request, db: Session, user: User, *, form: dict, trade=None,
     accounts = stock_svc.settlement_accounts(db, user.id, trade.account_id if trade else None)
     # 給表單的 JavaScript 試算手續費用
     fee_rules = {
-        a.id: {"discount": str(stock_svc.discount_of(a)), "min": a.stock_min_fee, "fixed": a.stock_fixed_fee} for a in accounts
+        a.id: {"discount": str(stock_svc.discount_of(a)), "min": a.stock_min_fee, "fixed": a.stock_fixed_fee,
+               "settle": a.stock_settle} for a in accounts
     }
     names = stock_svc.names(db, user.id)
     # 給 JavaScript 判斷當沖：某帳戶|代號|日期 → 當天還能配對的買進股數（編輯時不算自己）
@@ -41,7 +44,7 @@ def _sheet(request: Request, db: Session, user: User, *, form: dict, trade=None,
     ctx = {
         "user": user, "form": form, "trade": trade, "error": error, "blocked": blocked, "accounts": accounts,
         "fee_rules": json.dumps(fee_rules), "day_buys": json.dumps(day_buys), "names": names,
-        "recent_symbols": stock_svc.recent_symbols(db, user.id), "names_json": json.dumps(names, ensure_ascii=False),
+        "recent_symbols": stock_svc.recent_symbols(db, user.id), "markets": stock_svc.MARKETS, "names_json": json.dumps(names, ensure_ascii=False),
         **FMT,
     }
     template = "partials/stock_sheet.html" if is_htmx(request) else "stock_page.html"
@@ -53,12 +56,27 @@ def _form_from(trade=None, default_account=None) -> dict:
         return {
             "kind": StockKind.BUY.value, "date": dt.date.today().isoformat(), "account_id": default_account,
             "symbol": "", "name": "", "shares": "", "price": "", "fee": "", "tax": "", "amount": "", "note": "",
+            "currency": "TWD", "rate": "", "twd_amount": "",
+        }
+    if trade.is_foreign:
+        from app.services.fx import from_cents
+
+        def money(c):
+            return format(from_cents(c).normalize(), "f") if c else ""
+        return {
+            "kind": trade.kind, "date": trade.date.isoformat(), "account_id": trade.account_id,
+            "symbol": trade.symbol, "name": trade.name, "shares": stock_svc.fmt_shares(trade.qty).replace(",", "")
+            if trade.kind != StockKind.CASH_DIVIDEND else "",
+            "price": trade.price, "fee": money(trade.fx_fee), "tax": money(trade.fx_tax),
+            "amount": money(trade.fx_amount) if trade.kind == StockKind.CASH_DIVIDEND else "", "note": trade.note,
+            "currency": trade.currency, "rate": trade.fx_rate, "twd_amount": str(trade.amount),
         }
     return {
         "kind": trade.kind, "date": trade.date.isoformat(), "account_id": trade.account_id,
         "symbol": trade.symbol, "name": trade.name, "shares": trade.shares or "",
         "price": trade.price, "fee": trade.fee, "tax": trade.tax,
         "amount": trade.amount if trade.kind == StockKind.CASH_DIVIDEND else "", "note": trade.note,
+        "currency": "TWD", "rate": "", "twd_amount": "",
     }
 
 
@@ -172,6 +190,7 @@ def new_trade(
     if symbol:
         form["symbol"] = symbol.upper()
         form["name"] = stock_svc.names(db, user.id).get(symbol.upper(), "")
+        form["currency"] = stock_svc.currency_of(db, user.id).get(symbol.upper(), "TWD")
     if kind in {k.value for k in StockKind}:
         form["kind"] = kind
     return _sheet(request, db, user, form=form)
@@ -195,10 +214,12 @@ def create_trade(
     kind: str = Form(""), date: str = Form(""), account_id: str = Form(""), symbol: str = Form(""),
     name: str = Form(""), shares: str = Form(""), price: str = Form(""), fee: str = Form(""),
     tax: str = Form(""), amount: str = Form(""), note: str = Form(""),
+    currency: str = Form("TWD"), rate: str = Form(""), twd_amount: str = Form(""),
     user: User = Depends(current_user), db: Session = Depends(get_db),
 ):
     raw = _raw(kind=kind, date=date, account_id=account_id, symbol=symbol, name=name, shares=shares,
-               price=price, fee=fee, tax=tax, amount=amount, note=note)
+               price=price, fee=fee, tax=tax, amount=amount, note=note,
+               currency=currency, rate=rate, twd_amount=twd_amount)
     try:
         stock_svc.create(db, user.id, **_kwargs(raw))
     except ServiceError as exc:
@@ -665,10 +686,12 @@ def update_trade(
     kind: str = Form(""), date: str = Form(""), account_id: str = Form(""), symbol: str = Form(""),
     name: str = Form(""), shares: str = Form(""), price: str = Form(""), fee: str = Form(""),
     tax: str = Form(""), amount: str = Form(""), note: str = Form(""),
+    currency: str = Form("TWD"), rate: str = Form(""), twd_amount: str = Form(""),
     user: User = Depends(current_user), db: Session = Depends(get_db),
 ):
     raw = _raw(kind=kind, date=date, account_id=account_id, symbol=symbol, name=name, shares=shares,
-               price=price, fee=fee, tax=tax, amount=amount, note=note)
+               price=price, fee=fee, tax=tax, amount=amount, note=note,
+               currency=currency, rate=rate, twd_amount=twd_amount)
     try:
         stock_svc.update(db, user.id, trade_id, **_kwargs(raw))
     except ServiceError as exc:

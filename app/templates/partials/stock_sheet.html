@@ -11,6 +11,14 @@
   {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
   {% include "partials/delete_blocked.html" %}
 
+  {# 市場：台股／美股／日股（外國股票的金額用原幣，另外換算新台幣） #}
+  <div class="seg">
+    {% for code, (cur, label) in markets.items() %}
+    <input type="radio" name="currency" id="smk-{{ cur }}" value="{{ cur }}" {% if (form.currency or "TWD") == cur %}checked{% endif %}>
+    <label for="smk-{{ cur }}" style="font-size:.85rem">{{ label }}</label>
+    {% endfor %}
+  </div>
+
   <div class="seg">
     {% for value, label in kinds.items() %}
     <input type="radio" name="kind" id="sk-{{ value.value }}" value="{{ value.value }}" {% if form.kind == value.value %}checked{% endif %}>
@@ -26,7 +34,7 @@
   <div class="grid2">
     <label class="field">
       <span class="label">股票代號</span>
-      <input class="input" name="symbol" value="{{ form.symbol }}" placeholder="例如 2330" autocomplete="off"
+      <input class="input" name="symbol" value="{{ form.symbol }}" placeholder="例如 2330" data-tw-placeholder="例如 2330" autocomplete="off"
              autocapitalize="characters" list="stock-symbols" required>
       <datalist id="stock-symbols">
         {# 只列近兩個月有買賣的；其他代號照樣可以直接輸入，名稱會自動帶出 #}
@@ -54,7 +62,7 @@
     <div class="grid2">
       <label class="field">
         <span class="label">股數</span>
-        <input class="input" name="shares" value="{{ form.shares }}" inputmode="numeric" placeholder="1 張 = 1000 股" autocomplete="off">
+        <input class="input" name="shares" value="{{ form.shares }}" inputmode="decimal" placeholder="1 張 = 1000 股" data-tw-placeholder="1 張 = 1000 股" autocomplete="off">
       </label>
       <label class="field">
         <span class="label">成交價</span>
@@ -63,17 +71,17 @@
     </div>
     <div class="grid2">
       <label class="field">
-        <span class="label">手續費</span>
-        <input class="input" name="fee" value="{{ form.fee }}" inputmode="numeric" placeholder="自動計算" autocomplete="off">
+        <span class="label" data-cur-label="手續費">手續費</span>
+        <input class="input" name="fee" value="{{ form.fee }}" inputmode="decimal" placeholder="自動計算" autocomplete="off">
         <button type="button" class="chip hidden" data-fixed-fee style="margin-top:6px"></button>
       </label>
       <label class="field" data-stock-kind="sell">
-        <span class="label">交易稅</span>
-        <input class="input" name="tax" value="{{ form.tax }}" inputmode="numeric" placeholder="自動計算" autocomplete="off">
+        <span class="label" data-cur-label="其他費用" data-tw-label="交易稅">交易稅</span>
+        <input class="input" name="tax" value="{{ form.tax }}" inputmode="decimal" placeholder="自動計算" autocomplete="off">
       </label>
     </div>
     <div class="hint income hidden" data-day-trade></div>
-    <div class="hint">手續費依交割帳戶的折數自動計算，交易稅：股票 0.3%、ETF 0.1%，同一天同帳戶買賣（當沖）的股票 0.15%；跟券商對帳單不同時可以直接改。</div>
+    <div class="hint" data-market="tw">手續費依交割帳戶的折數自動計算，交易稅：股票 0.3%、ETF 0.1%，同一天同帳戶買賣（當沖）的股票 0.15%；跟券商對帳單不同時可以直接改。</div>
     <div class="card card-pad row" style="box-shadow:none">
       <span class="list-main small muted" data-total-label>交割金額</span>
       <strong data-total>–</strong>
@@ -89,9 +97,28 @@
 
   {# 現金股利 #}
   <label class="field" data-stock-kind="cash_dividend">
-    <span class="label">股利金額（實際入帳）</span>
-    <input class="input" name="amount" value="{{ form.amount }}" inputmode="numeric" autocomplete="off">
+    <span class="label" data-cur-label="股利金額（實際入帳）">股利金額（實際入帳）</span>
+    <input class="input" name="amount" value="{{ form.amount }}" inputmode="decimal" autocomplete="off">
   </label>
+  <label class="field" data-stock-kind="cash_dividend" data-market="fx">
+    <span class="label" data-cur-label="預扣稅（選填）">預扣稅（選填）</span>
+    <input class="input" name="tax" value="{{ form.tax }}" inputmode="decimal" autocomplete="off" placeholder="美股股利預扣 30%">
+  </label>
+
+  {# 外國股票：換算新台幣 #}
+  <div data-market="fx" class="stack">
+    <div class="grid2">
+      <label class="field">
+        <span class="label">匯率（1 外幣 = ? 元）</span>
+        <input class="input" name="rate" value="{{ form.rate }}" inputmode="decimal" placeholder="留空用外匯頁的匯率" autocomplete="off">
+      </label>
+      <label class="field" data-settle="TWD">
+        <span class="label">實際扣款／入帳（新台幣）</span>
+        <input class="input" name="twd_amount" value="{{ form.twd_amount }}" inputmode="numeric" placeholder="選填，填了會算出匯率" autocomplete="off">
+      </label>
+    </div>
+    <div class="hint" data-settle-hint></div>
+  </div>
 
   <label class="field">
     <span class="label">備註（選填）</span>

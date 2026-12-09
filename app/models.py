@@ -151,6 +151,8 @@ class Account(TimestampMixin, Base):
     stock_min_fee: Mapped[int] = mapped_column(Integer, default=20, server_default="20")
     # 定期定額等優惠的固定手續費（例如 1 元）；None 表示沒有
     stock_fixed_fee: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 外國股票的交割方式：TWD＝台幣交割（從這個帳戶扣新台幣）；FX＝外幣交割（從這個帳戶的外幣部位扣）
+    stock_settle: Mapped[str] = mapped_column(String(8), default="TWD", server_default="TWD")
     # 不追蹤餘額（現金、電子支付）：記帳時照樣可以選，但不顯示餘額、不算進資產；
     # 轉進來的錢（提款、儲值）視為花掉，報表裡沒記明細的部分列成「現金零用（未記明細）」
     track_balance: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
@@ -358,8 +360,33 @@ class StockTrade(TimestampMixin, Base):
     tax: Mapped[int] = mapped_column(Integer, default=0)
     amount: Mapped[int] = mapped_column(Integer, default=0)
     note: Mapped[str] = mapped_column(Text, default="")
+    # 外國股票（currency 不是 TWD）：price 是原幣股價；fx_amount／fx_fee／fx_tax 是原幣金額（百分之一單位，
+    # 和外匯一樣 USD 12.34 → 1234）；amount 一律是換算後的新台幣（成本、損益、資產負債表都用它）；
+    # fx_rate 是這筆用的匯率（1 單位外幣 = 幾元新台幣）。units 是零碎股的實際股數（例如 0.5），整股時是 None
+    currency: Mapped[str] = mapped_column(String(3), default="TWD", server_default="TWD")
+    units: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    fx_rate: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    fx_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fx_fee: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fx_tax: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     account: Mapped[Account] = relationship(lazy="joined")
+
+    @property
+    def is_foreign(self) -> bool:
+        return (self.currency or "TWD") != "TWD"
+
+    @property
+    def qty(self):
+        """實際股數：整股是 int，零碎股是 Decimal。"""
+        from decimal import Decimal
+
+        return Decimal(self.units) if self.units else self.shares
+
+    @property
+    def settles_in_fx(self) -> bool:
+        """外幣交割：錢從交割戶的外幣部位進出（不是新台幣）。"""
+        return self.is_foreign and getattr(self.account, "stock_settle", "TWD") == "FX"
 
 
 class SubscriptionResult(StrEnum):

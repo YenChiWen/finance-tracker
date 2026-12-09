@@ -125,7 +125,7 @@ def _default_account(db: Session, user: User) -> int | None:
     """預設帳戶：上一筆換匯用的帳戶；沒有的話優先選銀行帳戶。"""
     choices = fx_svc.funding_accounts(db, user.id)
     ids = {a.id for a in choices}
-    for t in reversed(fx_svc.list_trades(db, user.id)):
+    for t in reversed(fx_svc.list_trades(db, user.id, with_stocks=False)):
         if t.account_id in ids:
             return t.account_id
     pool = [a for a in choices if a.type == "bank"] or choices

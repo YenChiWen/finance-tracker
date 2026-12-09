@@ -10,7 +10,7 @@
   </div>
 
   <div class="card stats" style="grid-template-columns:repeat(2,1fr)">
-    <div><div class="k">目前持有</div><div class="v">{{ "{:,}".format(s.shares) }} 股</div></div>
+    <div><div class="k">目前持有</div><div class="v">{{ fmt_shares(s.shares) }} 股</div></div>
     <div><div class="k">市值</div><div class="v">{{ fmt_int(s.value) if s.shares else "–" }}</div></div>
     <div style="border-left:0;border-top:1px solid var(--border)"><div class="k">未實現損益</div><div class="v {{ 'income' if (s.unrealized or 0) > 0 else 'expense' if (s.unrealized or 0) < 0 }}">{{ fmt_int(s.unrealized, True) if s.shares else "–" }}{% if s.shares %}<span style="font-size:.8em">（{{ fmt_pct(s.unrealized_pct) }}）</span>{% endif %}</div></div>
     <div style="border-top:1px solid var(--border)"><div class="k">已實現損益</div><div class="v {{ 'income' if s.realized > 0 else 'expense' if s.realized < 0 }}">{{ fmt_int(s.realized, True) }}</div></div>
@@ -18,8 +18,8 @@
     <div style="border-top:1px solid var(--border)"><div class="k">總報酬</div><div class="v {{ 'income' if s.total_return > 0 else 'expense' if s.total_return < 0 }}">{{ fmt_int(s.total_return, True) }}<span style="font-size:.8em">（{{ fmt_pct(s.total_return_pct) }}）</span></div></div>
   </div>
   <p class="small muted" style="margin-top:6px">
-    累計買進 {{ "{:,}".format(s.bought_shares) }} 股、賣出 {{ "{:,}".format(s.sold_shares) }} 股 ·
-    股價 {{ fmt_price(s.price) }}{% if s.price_date %}（{{ s.price_date.year }}/{{ s.price_date.month }}/{{ s.price_date.day }}）{% endif %}
+    累計買進 {{ fmt_shares(s.bought_shares) }} 股、賣出 {{ fmt_shares(s.sold_shares) }} 股 ·
+    股價 {{ cur_sign.get(s.positions[0].currency, "") if s.positions }}{{ fmt_price(s.price) }}{% if s.price_date %}（{{ s.price_date.year }}/{{ s.price_date.month }}/{{ s.price_date.day }}）{% endif %}
     · <a href="/stocks/price?symbol={{ s.symbol }}" hx-get="/stocks/price?symbol={{ s.symbol }}" hx-target="#sheet-content">更新股價</a>
   </p>
 
@@ -32,7 +32,7 @@
         <span class="icon sm">{{ p.account.icon }}</span>
         <span class="list-main">
           <div class="list-title">{{ p.account.name }}</div>
-          <div class="list-sub" style="white-space:normal">{{ "{:,}".format(p.holding.shares) }} 股 · 平均成本 {{ fmt_price(p.holding.avg_cost) }} · 損益平衡 {{ fmt_price(p.break_even) }}</div>
+          <div class="list-sub" style="white-space:normal">{{ fmt_shares(p.holding.shares) }} 股 · 平均成本 {% if p.currency != "TWD" %}NT$ {{ fmt_price(p.holding.avg_cost) }}{% else %}{{ fmt_price(p.holding.avg_cost) }} · 損益平衡 {{ fmt_price(p.break_even) }}{% endif %}</div>
         </span>
         <span class="list-amount">{{ fmt_int(p.value) }}</span>
       </div></li>
@@ -75,8 +75,8 @@
           <tr style="cursor:pointer" hx-get="/stocks/{{ t.id }}/edit" hx-target="#sheet-content">
             <td>{{ t.date.year }}/{{ t.date.month }}/{{ t.date.day }}</td>
             <td class="{{ 'income' if t.kind in ('sell', 'cash_dividend') }}">{{ kinds[t.kind] }}{% if t.id in s.day_trades %} <span class="badge">當沖{% if s.day_trades[t.id] != t.shares %} {{ "{:,}".format(s.day_trades[t.id]) }}{% endif %}</span>{% endif %}</td>
-            <td>{{ "{:,}".format(t.shares) if t.shares else "–" }}</td>
-            <td>{{ t.price or "–" }}</td>
+            <td>{{ fmt_shares(t.qty) if t.qty else "–" }}</td>
+            <td>{{ (cur_sign.get(t.currency, "") ~ t.price) if t.price else "–" }}</td>
             <td class="{{ 'dim' if not t.fee }}">{{ t.fee or "–" }}</td>
             <td class="{{ 'dim' if not t.tax }}">{{ t.tax or "–" }}</td>
             <td>{{ ("-" if t.kind == "buy" else "+") ~ fmt_int(t.amount) if t.amount else "–" }}</td>

@@ -15,7 +15,7 @@
           <div class="list-title">{{ h.name or h.symbol }} <span class="muted small">{{ h.symbol }}</span></div>
           <div class="list-sub">{{ h.count }} 筆紀錄 · 最近 {{ h.last_date.year }}/{{ h.last_date.month }}/{{ h.last_date.day }}</div>
         </span>
-        <span class="small {{ '' if h.shares else 'muted' }}">{{ "持有 {:,} 股".format(h.shares) if h.shares else "已出清" }}</span>
+        <span class="small {{ '' if h.shares else 'muted' }}">{{ "持有 " ~ fmt_shares(h.shares) ~ " 股" if h.shares else "已出清" }}</span>
       </a>
     </li>
     {% endfor %}

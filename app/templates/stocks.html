@@ -137,11 +137,11 @@
           <span class="list-main">
             <div class="list-title"><a href="/stocks/symbol/{{ h.symbol }}{{ vs }}" style="color:inherit">{{ h.name or h.symbol }} <span class="muted small">{{ h.symbol }}</span> ›</a></div>
             {% set lk = locked.get((h.account_id, h.symbol), 0) %}
-            <div class="list-sub">{{ "{:,}".format(h.shares) }} 股{% if not account %} · {{ p.account.name }}{% endif %}{% if lk %} · <span class="tag">質押 {{ "{:,}".format(lk) }} 股</span>{% endif %}</div>
-            <div class="list-sub" style="white-space:normal">平均成本 {{ fmt_price(h.avg_cost) }} · 損益平衡 {{ fmt_price(p.break_even) }}</div>
+            <div class="list-sub">{{ fmt_shares(h.shares) }} 股{% if not account %} · {{ p.account.name }}{% endif %}{% if lk %} · <span class="tag">質押 {{ "{:,}".format(lk) }} 股</span>{% endif %}</div>
+            <div class="list-sub" style="white-space:normal">平均成本 {% if p.currency != "TWD" %}NT$ {{ fmt_price(h.avg_cost) }}{% else %}{{ fmt_price(h.avg_cost) }} · 損益平衡 {{ fmt_price(p.break_even) }}{% endif %}</div>
             <div class="list-sub">成本 {{ fmt_int(h.cost) }}{% if h.dividends %} · 已領股利 {{ fmt_int(h.dividends) }}{% endif %}</div>
             <div class="list-sub" style="white-space:normal;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px">
-              <span>股價 {{ fmt_price(p.price) }}{% if p.price_date %}（{{ p.price_date.month }}/{{ p.price_date.day }}）{% endif %}</span>
+              <span>股價 {{ cur_sign.get(p.currency, "") }}{{ fmt_price(p.price) }}{% if p.price_date %}（{{ p.price_date.month }}/{{ p.price_date.day }}）{% endif %}</span>
               <a class="btn btn-sm" style="height:28px;padding:0 10px;font-size:.8rem"
                  href="/stocks/price?symbol={{ h.symbol }}" hx-get="/stocks/price?symbol={{ h.symbol }}" hx-target="#sheet-content">更新股價</a>
               <a class="btn btn-sm" style="height:28px;padding:0 10px;font-size:.8rem"
@@ -284,14 +284,14 @@
           <span class="list-main">
             <div class="list-title">{{ kinds[t.kind] }} {{ t.name or t.symbol }} <span class="muted small">{{ t.symbol }}</span></div>
             <div class="list-sub">
-              {% if t.kind in ("buy", "sell") %}{% if t.id in day_trades %}<span class="badge">當沖{% if day_trades[t.id] != t.shares %} {{ "{:,}".format(day_trades[t.id]) }} 股{% endif %}</span> {% endif %}{{ "{:,}".format(t.shares) }} 股 × {{ t.price }} · 手續費 {{ t.fee }}{% if t.tax %} · 稅 {{ t.tax }}{% endif %}
-              {% elif t.kind == "stock_dividend" %}配 {{ "{:,}".format(t.shares) }} 股
+              {% if t.kind in ("buy", "sell") %}{% if t.id in day_trades %}<span class="badge">當沖{% if day_trades[t.id] != t.shares %} {{ "{:,}".format(day_trades[t.id]) }} 股{% endif %}</span> {% endif %}{{ fmt_shares(t.qty) }} 股 × {{ cur_sign.get(t.currency, "") }}{{ t.price }}{% if t.is_foreign %} · 匯率 {{ t.fx_rate }}{% else %} · 手續費 {{ t.fee }}{% if t.tax %} · 稅 {{ t.tax }}{% endif %}{% endif %}
+              {% elif t.kind == "stock_dividend" %}配 {{ fmt_shares(t.qty) }} 股
               {% else %}現金股利{% endif %}{% if not account %} · {{ t.account.name }}{% endif %}
             </div>
           </span>
           <span style="text-align:right">
             {% if t.kind == "buy" %}<div class="list-amount">-{{ fmt_int(t.amount) }}</div>
-            {% elif t.kind == "stock_dividend" %}<div class="list-amount muted">+{{ "{:,}".format(t.shares) }} 股</div>
+            {% elif t.kind == "stock_dividend" %}<div class="list-amount muted">+{{ fmt_shares(t.qty) }} 股</div>
             {% else %}<div class="list-amount income">+{{ fmt_int(t.amount) }}</div>{% endif %}
             {% if t.id in realized %}
             <div class="small {{ 'income' if realized[t.id] > 0 else 'expense' if realized[t.id] < 0 }}">損益 {{ fmt_int(realized[t.id], True) }}</div>

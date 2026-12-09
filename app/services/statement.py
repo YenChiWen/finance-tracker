@@ -56,11 +56,11 @@ def _stock_entries(db, user_id, acc, start, end) -> list[Entry]:
 
     out = []
     for t in stocks.list_trades(db, user_id, end, managed=None, account_id=acc.id):
-        if t.date < start or t.kind == StockKind.STOCK_DIVIDEND:
+        if t.date < start or t.kind == StockKind.STOCK_DIVIDEND or t.settles_in_fx:
             continue
         amount = -t.amount if t.kind == StockKind.BUY else t.amount
         label = STOCK_KIND_LABELS.get(t.kind, t.kind)
-        detail = f"{t.shares:,} 股 × {t.price}" if t.kind != StockKind.CASH_DIVIDEND else ""
+        detail = f"{stocks.fmt_shares(t.qty)} 股 × {t.price}" if t.kind != StockKind.CASH_DIVIDEND else ""
         out.append(Entry(t.date, f"{label} {t.symbol} {t.name}".strip(), " · ".join(x for x in ("股票", detail, t.note) if x),
                          amount, f"/stocks/{t.id}/edit", True, 10_000_000 + t.id))
     return out
@@ -70,7 +70,7 @@ def _fx_entries(db, user_id, acc, start, end) -> list[Entry]:
     from app.services import fx
 
     out = []
-    for t in fx.list_trades(db, user_id, end):
+    for t in fx.list_trades(db, user_id, end, with_stocks=False):
         if t.account_id != acc.id or t.date < start:
             continue
         amount = 0

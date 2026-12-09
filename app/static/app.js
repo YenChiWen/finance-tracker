@@ -219,9 +219,30 @@ function setupStockForms(root) {
         const show = el.dataset.stockKind.split(" ").includes(kind);
         el.classList.toggle("hidden", !show);
       });
-      // 隱藏區塊裡的欄位不送出（同名的 shares 有兩個）
+      // 市場：台股或外國股票（美股、日股）
+      const cur = form.querySelector("input[name=currency]:checked")?.value || "TWD";
+      const foreign = cur !== "TWD";
+      const accId = form.querySelector("input[name=account_id]:checked")?.value;
+      const settle = (rules[accId] || {}).settle || "TWD";
+      form.querySelectorAll("[data-market]").forEach((el) => {
+        const kindOk = !el.dataset.stockKind || el.dataset.stockKind.split(" ").includes(kind);
+        el.classList.toggle("hidden", !kindOk || (el.dataset.market === "fx" ? !foreign : foreign));
+      });
+      form.querySelectorAll("[data-settle]").forEach((el) => el.classList.toggle("hidden", el.dataset.settle !== settle));
+      form.querySelectorAll("[data-cur-label]").forEach((el) => {
+        el.textContent = foreign ? `${el.dataset.curLabel}（${cur}）` : (el.dataset.twLabel || el.dataset.curLabel);
+      });
+      const hint = q("[data-settle-hint]");
+      if (hint) hint.textContent = settle === "FX"
+        ? `外幣交割：從這個帳戶的 ${cur} 部位扣款（外匯頁的庫存會跟著變）。`
+        : "台幣交割：從這個帳戶扣新台幣；填實際扣款金額最準，留空就用匯率換算。";
+      const sym = q("input[name=symbol]");
+      sym.placeholder = cur === "USD" ? "例如 AAPL" : cur === "JPY" ? "例如 7203" : sym.dataset.twPlaceholder;
+      const sh = q('[data-stock-kind~="buy"] input[name=shares]');
+      if (sh) sh.placeholder = cur === "USD" ? "例如 10 或 0.5（可買零碎股）" : cur === "JPY" ? "通常是 100 股的倍數" : sh.dataset.twPlaceholder;
+      // 隱藏區塊裡的欄位不送出（同名的 shares、tax 有兩個）
       form.querySelectorAll("input, select").forEach((i) => {
-        const box = i.closest("[data-stock-kind]");
+        const box = i.closest("[data-stock-kind], [data-market], [data-settle]");
         i.disabled = !!box && box.closest(".hidden") !== null;
       });
       preview();
@@ -246,6 +267,19 @@ function setupStockForms(root) {
           fixedBtn.textContent = `定期定額 ${rule.fixed} 元`;
           fixedBtn.onclick = () => { feeEl.value = rule.fixed; preview(); };
         }
+      }
+      const cur = form.querySelector("input[name=currency]:checked")?.value || "TWD";
+      if (cur !== "TWD") {  // 外國股票：手續費各家不同，不自動算；交割金額用原幣
+        feeEl.placeholder = "依券商"; taxEl.placeholder = "選填";
+        if (fixedBtn) fixedBtn.classList.add("hidden");
+        if (!shares || !price) { q("[data-total]").textContent = "–"; return; }
+        const f = num(feeEl) || 0, t = kind === "sell" ? num(taxEl) || 0 : 0;
+        const total = kind === "buy" ? shares * price + f : shares * price - f - t;
+        const rate = num(q("input[name=rate]"));
+        q("[data-total-label]").textContent = kind === "buy" ? `交割金額（${cur}）` : `入帳金額（${cur}）`;
+        q("[data-total]").textContent = total.toLocaleString("en-US", { maximumFractionDigits: 2 })
+          + (rate ? `　≈ NT$ ${fmt(total * rate)}` : "");
+        return;
       }
       if (!shares || !price) { q("[data-total]").textContent = "–"; return; }
       const gross = shares * price;

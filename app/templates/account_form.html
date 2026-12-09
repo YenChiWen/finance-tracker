@@ -113,6 +113,13 @@
               <span class="label">定期定額手續費（選填）</span>
               <input class="input" name="stock_fixed_fee" value="{{ form.stock_fixed_fee }}" inputmode="numeric" placeholder="例如 1">
             </label>
+            <label class="field">
+              <span class="label">外國股票（美股、日股）交割方式</span>
+              <select class="input" name="stock_settle">
+                <option value="TWD" {% if form.stock_settle != "FX" %}selected{% endif %}>台幣交割（扣新台幣）</option>
+                <option value="FX" {% if form.stock_settle == "FX" %}selected{% endif %}>外幣交割（扣這個帳戶的外幣）</option>
+              </select>
+            </label>
           </div>
         </li>
         <li>

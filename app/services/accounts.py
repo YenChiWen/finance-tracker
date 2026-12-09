@@ -74,6 +74,7 @@ def create(
     stock_fee_discount: str = "1",
     stock_min_fee: int = 20,
     stock_fixed_fee: int | None = None,
+    stock_settle: str = "TWD",
     track_balance: bool = True,
     managed: bool = False,
     commit: bool = True,
@@ -103,6 +104,7 @@ def create(
         stock_fee_discount=stock_fee_discount or "1",
         stock_min_fee=stock_min_fee if stock_min_fee is not None else 20,
         stock_fixed_fee=stock_fixed_fee,
+        stock_settle=stock_settle or "TWD",
         track_balance=bool(track_balance) or type_ not in UNTRACKABLE_TYPES,
         managed=bool(managed) and type_ == AccountType.BANK,
     )
@@ -144,6 +146,7 @@ def update(db: Session, user_id: int, account_id: int, **fields) -> Account:
         "stock_fee_discount",
         "stock_min_fee",
         "stock_fixed_fee",
+        "stock_settle",
         "track_balance",
         "managed",
     ):
@@ -157,8 +160,24 @@ def update(db: Session, user_id: int, account_id: int, **fields) -> Account:
         acc.use_fx = False
         acc.use_stock = False
         acc.managed = False
+    if _settle_changed(acc):
+        # 交割方式改了：外國股票的錢改從外幣部位（或新台幣）進出，外幣不能因此不夠
+        from app.services import fx
+
+        db.flush()
+        try:
+            fx._check_book(db, user_id)
+        except ServiceError as exc:
+            db.rollback()
+            raise ServiceError(f"改成外幣交割之後外幣不夠：{exc}") from exc
     db.commit()
     return acc
+
+
+def _settle_changed(acc) -> bool:
+    from sqlalchemy import inspect
+
+    return inspect(acc).attrs.stock_settle.history.has_changes()
 
 
 def transaction_count(db: Session, user_id: int, account_id: int) -> int:

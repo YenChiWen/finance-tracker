@@ -99,6 +99,7 @@ def _edit_form(acc) -> dict:
         "stock_fee_discount": acc.stock_fee_discount,
         "stock_min_fee": acc.stock_min_fee,
         "stock_fixed_fee": acc.stock_fixed_fee if acc.stock_fixed_fee is not None else "",
+        "stock_settle": acc.stock_settle,
         "untracked": not acc.track_balance,
         "managed": acc.managed,
     }
@@ -132,7 +133,7 @@ def _form_page(request, db, user, *, type_, form, acc=None, error=None, status=2
 
 def _parse(type_, name, institution, balance, opening_date, statement_day, due_day, payment_id, note,
            use_fx: str = "", use_stock: str = "", stock_fee_discount: str = "1", stock_min_fee: str = "20",
-           untracked: str = "", managed: str = "", stock_fixed_fee: str = "") -> dict:
+           untracked: str = "", managed: str = "", stock_fixed_fee: str = "", stock_settle: str = "TWD") -> dict:
     is_card = type_ == AccountType.CREDIT_CARD
     return {
         "name": name,
@@ -149,6 +150,7 @@ def _parse(type_, name, institution, balance, opening_date, statement_day, due_d
         "stock_fee_discount": _discount(stock_fee_discount),
         "stock_min_fee": opt_int(str(stock_min_fee).strip()) if str(stock_min_fee).strip() else 20,
         "stock_fixed_fee": opt_int(str(stock_fixed_fee).strip()) if str(stock_fixed_fee).strip() else None,
+        "stock_settle": "FX" if stock_settle == "FX" else "TWD",
         "track_balance": not (bool(untracked) and type_ in UNTRACKABLE_TYPES),
         "managed": bool(managed) and type_ == AccountType.BANK,
     }
@@ -258,6 +260,7 @@ def new_account(
         "stock_fee_discount": "1",
         "stock_min_fee": 20,
         "stock_fixed_fee": "",
+        "stock_settle": "TWD",
         "untracked": False,
         "managed": False,
     }
@@ -281,6 +284,7 @@ def create_account(
     stock_fee_discount: str = Form("1"),
     stock_min_fee: str = Form("20"),
     stock_fixed_fee: str = Form(""),
+    stock_settle: str = Form("TWD"),
     untracked: str = Form(""),
     managed: str = Form(""),
     user: User = Depends(current_user),
@@ -292,13 +296,13 @@ def create_account(
         "statement_day": statement_day, "due_day": due_day,
         "default_payment_account_id": opt_int(default_payment_account_id) if default_payment_account_id.isdigit() else None,
         "note": note, "use_fx": bool(use_fx), "use_stock": bool(use_stock),
-        "stock_fee_discount": stock_fee_discount, "stock_min_fee": stock_min_fee, "stock_fixed_fee": stock_fixed_fee, "untracked": bool(untracked),
+        "stock_fee_discount": stock_fee_discount, "stock_min_fee": stock_min_fee, "stock_fixed_fee": stock_fixed_fee, "stock_settle": stock_settle, "untracked": bool(untracked),
         "managed": bool(managed),
     }
     try:
         fields = _parse(type_, name, institution, balance, opening_date, statement_day, due_day,
                         default_payment_account_id, note, use_fx,
-                        use_stock, stock_fee_discount, stock_min_fee, untracked, managed, stock_fixed_fee)
+                        use_stock, stock_fee_discount, stock_min_fee, untracked, managed, stock_fixed_fee, stock_settle)
         account_svc.create(db, user.id, **fields)
     except ServiceError as exc:
         db.rollback()
@@ -358,6 +362,7 @@ def update_account(
     stock_fee_discount: str = Form("1"),
     stock_min_fee: str = Form("20"),
     stock_fixed_fee: str = Form(""),
+    stock_settle: str = Form("TWD"),
     untracked: str = Form(""),
     managed: str = Form(""),
     user: User = Depends(current_user),
@@ -368,7 +373,7 @@ def update_account(
     try:
         fields = _parse(type_, name, institution, balance, opening_date, statement_day, due_day,
                         default_payment_account_id, note, use_fx,
-                        use_stock, stock_fee_discount, stock_min_fee, untracked, managed, stock_fixed_fee)
+                        use_stock, stock_fee_discount, stock_min_fee, untracked, managed, stock_fixed_fee, stock_settle)
         account_svc.update(db, user.id, account_id, **fields)
     except ServiceError as exc:
         db.rollback()
@@ -377,7 +382,7 @@ def update_account(
             "statement_day": statement_day, "due_day": due_day,
             "default_payment_account_id": opt_int(default_payment_account_id) if default_payment_account_id.isdigit() else None,
             "note": note, "use_fx": bool(use_fx), "use_stock": bool(use_stock),
-        "stock_fee_discount": stock_fee_discount, "stock_min_fee": stock_min_fee, "stock_fixed_fee": stock_fixed_fee, "untracked": bool(untracked),
+        "stock_fee_discount": stock_fee_discount, "stock_min_fee": stock_min_fee, "stock_fixed_fee": stock_fixed_fee, "stock_settle": stock_settle, "untracked": bool(untracked),
         "managed": bool(managed),
         }
         return _form_page(request, db, user, type_=type_, form=raw, acc=acc, error=str(exc), status=400)

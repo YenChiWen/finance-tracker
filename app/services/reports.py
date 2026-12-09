@@ -568,9 +568,9 @@ def activities(db: Session, user_id: int, start: dt.date, end: dt.date, net: int
             sums[key] = sums.get(key, 0) + amount
 
     for t in stocks.list_trades(db, user_id, end):
-        if inside(t.date) and t.kind in (StockKind.BUY, StockKind.SELL):
+        if inside(t.date) and t.kind in (StockKind.BUY, StockKind.SELL) and not t.settles_in_fx:
             add("stock", t.account_id, -t.amount if t.kind == StockKind.BUY else t.amount)
-    for t in fx.list_trades(db, user_id, end):
+    for t in fx.list_trades(db, user_id, end, with_stocks=False):
         if inside(t.date) and t.account_id:
             if t.from_currency == fx.TWD:
                 add("fx", t.account_id, -((t.from_amount or 0) // 100))

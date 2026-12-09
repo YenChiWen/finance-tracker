@@ -200,17 +200,69 @@ def account_books(trades: list[FxTrade]) -> tuple[dict[int, Book], dict[int, Dec
     return dict(books), realized
 
 
+@dataclass
+class StockFlow:
+    """外幣交割的外國股票，在外幣帳本裡的樣子（不存進資料庫，每次從股票紀錄算出來）。
+
+    買股票＝用外幣「換成」等值新台幣的股票（外幣減少，成本照平均成本移出，和匯率的差額是匯差損益）；
+    賣出、股利＝用等值新台幣「換回」外幣（外幣增加，成本是當天匯率換算的新台幣）。
+    沒有新台幣真的進出銀行，所以 twd_flows 會跳過它。id 是負的股票紀錄編號，不會和外匯紀錄重複。"""
+
+    id: int
+    date: dt.date
+    from_currency: str
+    from_amount: int
+    to_currency: str
+    to_amount: int
+    account_id: int
+    stock_trade: object
+    kind: str = FxKind.EXCHANGE
+    form: str = FxForm.SPOT
+    rate: str = ""
+    note: str = ""
+    is_stock: bool = True
+
+    @property
+    def account(self):
+        return self.stock_trade.account
+
+
+def stock_flows(db: Session, user_id: int, as_of: dt.date | None = None) -> list[StockFlow]:
+    from app.models import Account, StockKind, StockTrade
+
+    stmt = (select(StockTrade).join(Account, StockTrade.account_id == Account.id)
+            .where(StockTrade.user_id == user_id, StockTrade.currency != TWD, Account.stock_settle == "FX",
+                   StockTrade.fx_amount.is_not(None)))
+    if as_of is not None:
+        stmt = stmt.where(StockTrade.date <= as_of)
+    out = []
+    for t in db.scalars(stmt.order_by(StockTrade.date, StockTrade.id)).unique():
+        twd = t.amount * 100
+        if t.kind == StockKind.BUY:
+            out.append(StockFlow(-t.id, t.date, t.currency, t.fx_amount, TWD, twd, t.account_id, t, rate=t.fx_rate))
+        elif t.kind in (StockKind.SELL, StockKind.CASH_DIVIDEND):
+            out.append(StockFlow(-t.id, t.date, TWD, twd, t.currency, t.fx_amount, t.account_id, t, rate=t.fx_rate))
+    return out
+
+
 def list_trades(db: Session, user_id: int, as_of: dt.date | None = None,
-                account_id: int | None = None) -> list[FxTrade]:
-    """account_id：只看某個銀行帳戶的外幣（利息這類沒記銀行的，見 owner_of）。"""
+                account_id: int | None = None, with_stocks: bool = True) -> list[FxTrade]:
+    """account_id：只看某個銀行帳戶的外幣（利息這類沒記銀行的，見 owner_of）。
+
+    with_stocks：連同外幣交割的外國股票（StockFlow）一起算，外幣部位才會對。"""
     stmt = select(FxTrade).where(FxTrade.user_id == user_id)
     if account_id is not None:
-        all_trades = list(db.scalars(stmt.order_by(FxTrade.date, FxTrade.id)).unique())
+        all_trades = list_trades(db, user_id, with_stocks=with_stocks)
         owners = owner_of(all_trades)
         return [t for t in all_trades if owners.get(t.id) == account_id and (as_of is None or t.date <= as_of)]
     if as_of is not None:
         stmt = stmt.where(FxTrade.date <= as_of)
-    return list(db.scalars(stmt.order_by(FxTrade.date, FxTrade.id)).unique())
+    trades = list(db.scalars(stmt.order_by(FxTrade.date, FxTrade.id)).unique())
+    if with_stocks:
+        flows = stock_flows(db, user_id, as_of)
+        if flows:
+            trades = sorted(trades + flows, key=lambda t: (t.date, t.id))
+    return trades
 
 
 def owner_of(trades: list[FxTrade]) -> dict[int, int | None]:
@@ -272,7 +324,7 @@ def latest_rate(db: Session, user_id: int, currency: str, as_of: dt.date | None 
     manual = db.scalars(stmt.order_by(FxRate.date.desc(), FxRate.id.desc())).first()
 
     trade_rate = None
-    for t in reversed(list_trades(db, user_id, as_of)):
+    for t in reversed(list_trades(db, user_id, as_of, with_stocks=False)):
         if t.kind != FxKind.EXCHANGE:
             continue
         if {t.from_currency, t.to_currency} == {TWD, currency}:
@@ -498,7 +550,7 @@ def delete(db: Session, user_id: int, trade_id: int) -> None:
 def twd_flows(db: Session, user_id: int, as_of: dt.date | None = None) -> dict[int, int]:
     """各銀行帳戶因換匯產生的新台幣進出（正數為增加）。給帳戶餘額計算用。"""
     result: dict[int, int] = defaultdict(int)
-    for t in list_trades(db, user_id, as_of):
+    for t in list_trades(db, user_id, as_of, with_stocks=False):
         if t.account_id is None:
             continue
         if t.from_currency == TWD:
@@ -583,12 +635,13 @@ def month_stat(db: Session, user_id: int, year: int, month: int, today: dt.date 
         if t.kind == FxKind.INTEREST:
             cur(t.to_currency).interest += from_cents(t.to_amount)
             continue
+        stock = getattr(t, "is_stock", False)  # 外國股票用掉／收到的外幣：沒有新台幣進出
         if t.from_currency == TWD:
-            stat.twd_in += (t.from_amount or 0) // 100
+            stat.twd_in += 0 if stock else (t.from_amount or 0) // 100
         else:
             cur(t.from_currency).sold += from_cents(t.from_amount)
         if t.to_currency == TWD:
-            stat.twd_out += t.to_amount // 100
+            stat.twd_out += 0 if stock else t.to_amount // 100
         else:
             cur(t.to_currency).bought += from_cents(t.to_amount)
 
@@ -624,4 +677,5 @@ def year_stats(db: Session, user_id: int, year: int, today: dt.date | None = Non
 
 def trades_in_month(db: Session, user_id: int, year: int, month: int, account_id: int | None = None) -> list[FxTrade]:
     start, end = dt.date(year, month, 1), _month_end(year, month)
-    return [t for t in list_trades(db, user_id, account_id=account_id) if start <= t.date <= end]
+    return [t for t in list_trades(db, user_id, account_id=account_id)
+            if start <= t.date <= end and not getattr(t, "is_stock", False)]

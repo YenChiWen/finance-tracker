@@ -31,6 +31,19 @@ from app.services import accounts as account_svc
 from app.services.common import ServiceError
 
 FEE_RATE = Decimal("0.001425")
+
+# 外國股票的市場：代號格式與幣別。日股代號加上 .T（和台股一樣是 4 位數字，加上後綴才分得開）
+MARKETS = {"TW": ("TWD", "台股"), "US": ("USD", "美股"), "JP": ("JPY", "日股")}
+MARKET_OF_CURRENCY = {cur: m for m, (cur, _) in MARKETS.items()}
+
+
+def fmt_shares(n) -> str:
+    """股數：整股加千分位；零碎股去掉多餘的 0（0.5000 → 0.5）。"""
+    if isinstance(n, Decimal) and n != n.to_integral_value():
+        whole = f"{int(n):,}"
+        frac = format(n.normalize(), "f").split(".")[1]
+        return f"{whole}.{frac}"
+    return f"{int(n):,}"
 TAX_STOCK = Decimal("0.003")
 TAX_ETF = Decimal("0.001")
 TAX_DAY_TRADE = Decimal("0.0015")
@@ -188,14 +201,15 @@ class Holding:
         self.lots = [lot for lot in self.lots if lot.shares]
         return out
 
-    def add_stock_dividend(self, shares: int) -> None:
+    def add_stock_dividend(self, shares) -> None:
         """配股：按各批股數比例分配，總成本不變（尾數給最後一批）。"""
         total = self.shares
         if not total:
             return
         left = shares
         for lot in self.lots[:-1]:
-            extra = shares * lot.shares // total
+            extra = shares * lot.shares // total if isinstance(shares, int) and isinstance(total, int) \
+                else shares * lot.shares / total
             lot.shares += extra
             left -= extra
         self.lots[-1].shares += left
@@ -220,27 +234,27 @@ class Book:
         if t.name:
             h.name = t.name
         if t.kind == StockKind.BUY:
-            h.lots.append(Lot(t.date, t.shares, Decimal(t.amount)))
+            h.lots.append(Lot(t.date, t.qty, Decimal(t.amount)))
         elif t.kind == StockKind.STOCK_DIVIDEND:
             if h.lots:
-                h.add_stock_dividend(t.shares)
+                h.add_stock_dividend(t.qty)
             else:  # 沒有持股卻配股（資料不完整）：當作零成本的一批
-                h.lots.append(Lot(t.date, t.shares, Decimal(0)))
+                h.lots.append(Lot(t.date, t.qty, Decimal(0)))
         elif t.kind == StockKind.CASH_DIVIDEND:
             h.dividends += t.amount
         elif t.kind == StockKind.SELL:
-            held = h.shares
-            if t.shares > held:
+            held, sell = h.shares, t.qty
+            if sell > held:
                 raise ServiceError(
-                    f"{t.date:%Y/%m/%d} 賣出 {t.symbol} {t.shares:,} 股，但當時只有 {held:,} 股"
+                    f"{t.date:%Y/%m/%d} 賣出 {t.symbol} {fmt_shares(sell)} 股，但當時只有 {fmt_shares(held)} 股"
                 )
             today = [lot for lot in h.lots if lot.date == t.date]
-            matched = min(t.shares, sum(lot.shares for lot in today))
+            matched = min(sell, sum(lot.shares for lot in today))
             cost_out = h._take(today, matched) if matched else Decimal(0)
             if matched:
                 self.day_trades[t.id] = matched
-            if t.shares - matched:
-                cost_out += h._take(list(h.lots), t.shares - matched)
+            if sell - matched:
+                cost_out += h._take(list(h.lots), sell - matched)
             gain = Decimal(t.amount) - cost_out
             h.realized += gain
             return gain
@@ -394,6 +408,42 @@ def latest_price(db: Session, user_id: int, symbol: str, as_of: dt.date | None =
     return cache[key].latest(symbol, as_of)
 
 
+def currency_of(db: Session, user_id: int) -> dict[str, str]:
+    """股票代號 → 幣別（沒有外國股票時是空的，台股不在裡面）。"""
+    cache = _cache(db)
+    key = ("currency", user_id)
+    if key not in cache:
+        cache[key] = {t.symbol: t.currency for t in list_trades(db, user_id, managed=None) if t.is_foreign}
+    return cache[key]
+
+
+def fx_rate_at(db: Session, user_id: int, currency: str, as_of: dt.date | None = None) -> Decimal | None:
+    """某天（含）以前最新的匯率：外匯頁的匯率；沒有的話用外國股票紀錄裡最近一次的匯率。"""
+    from app.services import fx
+
+    found = fx.latest_rate(db, user_id, currency, as_of)
+    if found:
+        return found[0]
+    best = None
+    for t in list_trades(db, user_id, as_of, managed=None):
+        if t.currency == currency and t.fx_rate:
+            best = Decimal(t.fx_rate)
+    return best
+
+
+def twd_price(db: Session, user_id: int, symbol: str, as_of: dt.date | None = None,
+              found: tuple[Decimal, dt.date] | None = None) -> Decimal | None:
+    """估市值用的新台幣股價：台股就是股價；外國股票是原幣股價 × 當時匯率。"""
+    found = found if found is not None else latest_price(db, user_id, symbol, as_of)
+    if not found:
+        return None
+    currency = currency_of(db, user_id).get(symbol)
+    if not currency:
+        return found[0]
+    rate = fx_rate_at(db, user_id, currency, as_of)
+    return found[0] * rate if rate is not None else None
+
+
 def set_price(db: Session, user_id: int, symbol: str, date: dt.date | None, price) -> None:
     symbol = (symbol or "").strip().upper()
     if not symbol:
@@ -420,9 +470,13 @@ class Position:
     account: object
     price: Decimal | None
     price_date: dt.date | None
+    twd: Decimal | None = None  # 外國股票：換算成新台幣的股價（市值用它）
+    currency: str = "TWD"
 
     @property
     def value(self) -> Decimal | None:
+        if self.currency != "TWD":
+            return self.twd * self.holding.shares if self.twd is not None else None
         return self.price * self.holding.shares if self.price is not None else None
 
     @property
@@ -463,6 +517,14 @@ class Overview:
         return self.unrealized / self.total_cost * 100 if self.total_cost else None
 
 
+def _position(db: Session, user_id: int, h: Holding, acc, found, as_of: dt.date | None = None) -> Position:
+    currency = currency_of(db, user_id).get(h.symbol, "TWD")
+    pos = Position(h, acc, found[0] if found else None, found[1] if found else None, currency=currency)
+    if currency != "TWD":
+        pos.twd = twd_price(db, user_id, h.symbol, as_of, found)
+    return pos
+
+
 def overview(db: Session, user_id: int, as_of: dt.date | None = None, managed: bool = False,
              account_id: int | None = None) -> Overview:
     book, _ = build_book(list_trades(db, user_id, as_of, managed=managed, account_id=account_id))
@@ -472,7 +534,7 @@ def overview(db: Session, user_id: int, as_of: dt.date | None = None, managed: b
         if not h.shares:
             continue
         found = latest_price(db, user_id, h.symbol, as_of)
-        positions.append(Position(h, accounts[h.account_id], found[0] if found else None, found[1] if found else None))
+        positions.append(_position(db, user_id, h, accounts[h.account_id], found, as_of))
     return Overview(
         positions,
         sum((h.realized for h in book.holdings.values()), Decimal(0)),
@@ -494,8 +556,8 @@ def value_at(db: Session, user_id: int, as_of: dt.date, managed: bool = False,
         if not n:
             values[symbol] = 0
             continue
-        found = latest_price(db, user_id, symbol, as_of)
-        amount = found[0] * n if found else cost[symbol]
+        price = twd_price(db, user_id, symbol, as_of)
+        amount = price * n if price is not None else cost[symbol]
         values[symbol] = int(amount.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     return values
 
@@ -510,8 +572,7 @@ def value_by_account(db: Session, user_id: int, as_of: dt.date, managed: bool = 
             values[account_id] += 0
             continue
         if symbol not in prices:
-            found = latest_price(db, user_id, symbol, as_of)
-            prices[symbol] = found[0] if found else None
+            prices[symbol] = twd_price(db, user_id, symbol, as_of)
         price = prices[symbol]
         values[account_id] += price * h.shares if price is not None else h.cost
     return {k: int(v.quantize(Decimal("1"), rounding=ROUND_HALF_UP)) for k, v in values.items()}
@@ -542,15 +603,91 @@ def settlement_accounts(db: Session, user_id: int, keep_account_id: int | None =
     ]
 
 
+def normalize_symbol(symbol: str, currency: str) -> str:
+    """日股代號自動加上 .T（7203 → 7203.T）；美股代號大寫。"""
+    symbol = (symbol or "").strip().upper()
+    if currency == "JPY" and symbol and not symbol.endswith(".T"):
+        symbol += ".T"
+    return symbol
+
+
+def _decimal(value, label: str, allow_blank=False, positive=False) -> Decimal | None:
+    text = str(value if value is not None else "").replace(",", "").strip()
+    if not text:
+        if allow_blank:
+            return None
+        raise ServiceError(f"請輸入{label}")
+    try:
+        number = Decimal(text)
+    except InvalidOperation as exc:
+        raise ServiceError(f"{label}格式不正確") from exc
+    if not number.is_finite() or number < 0 or (positive and number == 0):
+        raise ServiceError(f"{label}必須大於 0" if positive else f"{label}不能是負數")
+    return number
+
+
+def _foreign(db: Session, user_id: int, acc, out: dict, *, kind: StockKind, currency: str, shares, price,
+             fee, tax, amount, rate, twd_amount) -> dict:
+    """外國股票：原幣金額 → fx_*；換算新台幣 → amount（台幣交割時可以直接填實際扣款）。"""
+    from app.services import fx
+
+    if currency not in MARKET_OF_CURRENCY or currency == "TWD":
+        raise ServiceError("市場不正確")
+    cents = fx.to_cents
+    out["currency"] = currency
+    if kind in (StockKind.BUY, StockKind.SELL, StockKind.STOCK_DIVIDEND):
+        qty = _decimal(shares, "股數", positive=True)
+        if currency == "JPY" and qty != qty.to_integral_value():
+            raise ServiceError("日股不能買零碎股")
+        whole = qty == qty.to_integral_value()
+        out["shares"] = int(qty)
+        out["units"] = None if whole else format(qty.normalize(), "f")
+        if kind == StockKind.STOCK_DIVIDEND:
+            return out
+    if kind in (StockKind.BUY, StockKind.SELL):
+        p = parse_price(price)
+        fee_value = _decimal(fee, "手續費", allow_blank=True) or Decimal(0)
+        tax_value = _decimal(tax, "其他費用", allow_blank=True) or Decimal(0) if kind == StockKind.SELL else Decimal(0)
+        gross = p * qty
+        total = gross + fee_value if kind == StockKind.BUY else gross - fee_value - tax_value
+        if total <= 0:
+            raise ServiceError("手續費不能超過成交金額")
+        out.update(price=format(p.normalize(), "f"), fx_fee=cents(fee_value), fx_tax=cents(tax_value) or None)
+    else:  # 現金股利：amount 是實際入帳（扣掉預扣稅），tax 是預扣稅
+        total = _decimal(amount, "股利金額", positive=True)
+        withheld = _decimal(tax, "預扣稅", allow_blank=True)
+        out["fx_tax"] = cents(withheld) if withheld else None
+    out["fx_amount"] = cents(total)
+    total = fx.from_cents(out["fx_amount"])
+    twd = _decimal(twd_amount, "新台幣金額", allow_blank=True) if acc.stock_settle != "FX" else None
+    if twd is not None and twd > 0:
+        r = (twd / total).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        out["amount"] = int(twd.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    else:
+        r = _decimal(rate, "匯率", allow_blank=True, positive=True)
+        if r is None:
+            found = fx.latest_rate(db, user_id, currency, out["date"])
+            if not found:
+                raise ServiceError(f"請填匯率（外匯頁還沒有 {currency} 的匯率）")
+            r = found[0]
+        out["amount"] = int((total * r).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    if out["amount"] <= 0:
+        raise ServiceError("換算後的新台幣金額必須大於 0")
+    out["fx_rate"] = format(r.normalize(), "f")
+    return out
+
+
 def _validated(db: Session, user_id: int, *, kind, date, account_id, symbol, name, shares, price,
-               fee, tax, amount, note, keep_account_id=None, trade_id=None) -> dict:
+               fee, tax, amount, note, keep_account_id=None, trade_id=None,
+               currency="TWD", rate="", twd_amount="") -> dict:
     if date is None:
         raise ServiceError("請選擇日期")
     try:
         kind = StockKind(kind)
     except ValueError as exc:
         raise ServiceError("種類不正確") from exc
-    symbol = (symbol or "").strip().upper()
+    currency = (currency or "TWD").upper()
+    symbol = normalize_symbol(symbol, currency)
     if not symbol:
         raise ServiceError("請輸入股票代號")
     if account_id is None:
@@ -563,7 +700,11 @@ def _validated(db: Session, user_id: int, *, kind, date, account_id, symbol, nam
         "kind": kind.value, "date": date, "account_id": acc.id, "symbol": symbol,
         "name": (name or "").strip(), "note": (note or "").strip(),
         "shares": 0, "price": "", "fee": 0, "tax": 0, "amount": 0,
+        "currency": "TWD", "units": None, "fx_rate": "", "fx_amount": None, "fx_fee": None, "fx_tax": None,
     }
+    if currency != "TWD":
+        return _foreign(db, user_id, acc, out, kind=kind, currency=currency, shares=shares, price=price,
+                        fee=fee, tax=tax, amount=amount, rate=rate, twd_amount=twd_amount)
     if kind in (StockKind.BUY, StockKind.SELL):
         n = parse_int(shares, "股數")
         if not n:
@@ -598,10 +739,15 @@ def _validated(db: Session, user_id: int, *, kind, date, account_id, symbol, nam
 
 def _check_book(db: Session, user_id: int) -> None:
     db.flush()
-    build_book(list_trades(db, user_id, managed=None))
+    trades = list_trades(db, user_id, managed=None)
+    build_book(trades)
     from app.services import pledges  # 質押中的股數不能賣
 
     pledges.check_consistency(db, user_id)
+    if any(t.settles_in_fx for t in trades):  # 外幣交割：外幣部位不能不夠
+        from app.services import fx
+
+        fx._check_book(db, user_id)
 
 
 def create(db: Session, user_id: int, **kwargs) -> StockTrade:
@@ -653,6 +799,8 @@ def twd_flows(db: Session, user_id: int, as_of: dt.date | None = None) -> dict[i
     """各交割戶因股票產生的新台幣進出（正數為增加）。"""
     result: dict[int, int] = defaultdict(int)
     for t in list_trades(db, user_id, as_of, managed=None):
+        if t.settles_in_fx:  # 外幣交割：進出的是外幣部位（見 fx.list_trades）
+            continue
         if t.kind == StockKind.BUY:
             result[t.account_id] -= t.amount
         elif t.kind in (StockKind.SELL, StockKind.CASH_DIVIDEND):
@@ -735,7 +883,12 @@ class SymbolSummary:
 
     @property
     def value(self) -> Decimal | None:
-        return self.price * self.shares if self.price is not None and self.shares else None
+        if not self.shares:
+            return None
+        if self.positions:  # 外國股票：各帳戶已經換算成新台幣
+            vals = [p.value for p in self.positions]
+            return sum(vals, Decimal(0)) if None not in vals else None
+        return self.price * self.shares if self.price is not None else None
 
     @property
     def unrealized(self) -> Decimal | None:
@@ -770,7 +923,7 @@ def symbol_summary(db: Session, user_id: int, symbol: str, managed: bool = False
     accounts = {a.id: a for a in account_svc.list_accounts(db, user_id)}
     found = latest_price(db, user_id, symbol)
     price, price_date = (found if found else (None, None))
-    positions = [Position(h, accounts[h.account_id], price, price_date) for h in holdings if h.shares]
+    positions = [_position(db, user_id, h, accounts[h.account_id], found) for h in holdings if h.shares]
     return SymbolSummary(
         symbol=symbol,
         name=names(db, user_id).get(symbol, ""),
@@ -782,8 +935,8 @@ def symbol_summary(db: Session, user_id: int, symbol: str, managed: bool = False
         cost=sum((h.cost for h in holdings), Decimal(0)),
         realized=sum((h.realized for h in holdings), Decimal(0)),
         dividends=sum(h.dividends for h in holdings),
-        bought_shares=sum(t.shares for t in mine if t.kind == StockKind.BUY),
-        sold_shares=sum(t.shares for t in mine if t.kind == StockKind.SELL),
+        bought_shares=sum(t.qty for t in mine if t.kind == StockKind.BUY),
+        sold_shares=sum(t.qty for t in mine if t.kind == StockKind.SELL),
         price=price,
         price_date=price_date,
     )
@@ -840,12 +993,13 @@ class PricedHolding:
     shares: int
     price: Decimal | None
     price_date: dt.date | None
+    rate: Decimal | None = None  # 外國股票：換算新台幣的匯率
 
     @property
     def value(self) -> int | None:
         if self.price is None:
             return None
-        return int((self.price * self.shares).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        return int((self.price * self.shares * (self.rate or 1)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def holdings_at(db: Session, user_id: int, as_of: dt.date, managed: bool = False) -> list[PricedHolding]:
@@ -858,8 +1012,10 @@ def holdings_at(db: Session, user_id: int, as_of: dt.date, managed: bool = False
     out = []
     for symbol in sorted(s for s, n in shares.items() if n):
         found = latest_price(db, user_id, symbol, as_of)
+        currency = currency_of(db, user_id).get(symbol)
         out.append(PricedHolding(symbol, label.get(symbol, ""), shares[symbol],
-                                 found[0] if found else None, found[1] if found else None))
+                                 found[0] if found else None, found[1] if found else None,
+                                 fx_rate_at(db, user_id, currency, as_of) if currency else None))
     return out
 
 
@@ -908,6 +1064,7 @@ def trend(db: Session, user_id: int, months: int | None = 24, today: dt.date | N
             found = pr
         return found
 
+    foreign = currency_of(db, user_id)
     book, i, out = Book(), 0, []
     for end in ends:
         while i < len(trades) and trades[i].date <= end:
@@ -922,6 +1079,9 @@ def trend(db: Session, user_id: int, months: int | None = 24, today: dt.date | N
         for symbol, n in shares.items():
             if n:
                 p = price_at(symbol, end)
+                if p is not None and symbol in foreign:
+                    rate = fx_rate_at(db, user_id, foreign[symbol], end)
+                    p = p * rate if rate is not None else None
                 value += p * n if p is not None else cost[symbol]
         out.append(TrendPoint(end, int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
                               int(sum(cost.values(), Decimal(0)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))))
