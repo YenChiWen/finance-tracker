@@ -139,7 +139,7 @@
             {% set lk = locked.get((h.account_id, h.symbol), 0) %}
             <div class="list-sub">{{ fmt_shares(h.shares) }} 股{% if not account %} · {{ p.account.name }}{% endif %}{% if lk %} · <span class="tag">質押 {{ "{:,}".format(lk) }} 股</span>{% endif %}</div>
             <div class="list-sub" style="white-space:normal">平均成本 {% if p.currency != "TWD" %}NT$ {{ fmt_price(h.avg_cost) }}{% else %}{{ fmt_price(h.avg_cost) }} · 損益平衡 {{ fmt_price(p.break_even) }}{% endif %}</div>
-            <div class="list-sub">成本 {{ fmt_int(h.cost) }}{% if h.dividends %} · 已領股利 {{ fmt_int(h.dividends) }}{% endif %}</div>
+            <div class="list-sub" style="white-space:normal">成本 {{ fmt_int(h.cost) }}{% if h.dividends %} · 已領股利 {{ fmt_int(h.dividends) }}{% endif %}{% if p.price_gain is not none %} · 股價 {{ fmt_int(p.price_gain, True) }}・匯率 {{ fmt_int(p.fx_gain, True) }}{% endif %}</div>
             <div class="list-sub" style="white-space:normal;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px">
               <span>股價 {{ cur_sign.get(p.currency, "") }}{{ fmt_price(p.price) }}{% if p.price_date %}（{{ p.price_date.month }}/{{ p.price_date.day }}）{% endif %}</span>
               <a class="btn btn-sm" style="height:28px;padding:0 10px;font-size:.8rem"

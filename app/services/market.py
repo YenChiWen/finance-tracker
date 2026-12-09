@@ -4,6 +4,7 @@
 - 上市股票、ETF：證交所 OpenAPI 每日收盤價
 - 上櫃股票：櫃買中心 OpenAPI 每日收盤價
 - 匯率：open.er-api.com 每日中間價（台銀牌告網頁有機器人驗證，不能直接抓）
+- 美股、日股：Yahoo Finance 的公開行情（只送出股票代號，例如 AAPL、7203.T）
 """
 
 import datetime as dt
@@ -11,6 +12,7 @@ import json
 import logging
 import threading
 import time
+import urllib.error
 import urllib.request
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -26,6 +28,8 @@ TPEX_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes
 # 證交所「每日收盤行情」：當天下午就有資料（OpenAPI 常常要到晚上或隔天才更新）
 TWSE_DAILY_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date={date}&type=ALLBUT0999&response=json"
 FX_URL = "https://open.er-api.com/v6/latest/TWD"
+# 美股、日股：日線收盤價。{symbol} 是 AAPL、7203.T 這種代號
+YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&{span}"
 TIMEOUT = 20
 
 
@@ -33,6 +37,49 @@ def _get_json(url: str):
     req = urllib.request.Request(url, headers={"User-Agent": "finance-tracker/1.0", "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:  # noqa: S310（固定的 https 網址）
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _yahoo_closes(symbol: str, span: str) -> list[tuple[dt.date, Decimal]]:
+    """Yahoo 日線收盤價（依日期排好，日期用交易所當地時間）。"""
+    from urllib.parse import quote
+
+    req = urllib.request.Request(YAHOO_URL.format(symbol=quote(symbol), span=span),
+                                 headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:  # noqa: S310（固定的 https 網址）
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:  # 查無此代號
+            return []
+        raise
+    result = (data.get("chart") or {}).get("result") or []
+    if not result:
+        return []
+    r = result[0]
+    offset = int(r.get("meta", {}).get("gmtoffset") or 0)
+    closes = ((r.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
+    out = []
+    for ts, c in zip(r.get("timestamp") or [], closes, strict=False):
+        if c is None:
+            continue
+        day = (dt.datetime.fromtimestamp(ts + offset, dt.UTC)).date()
+        out.append((day, Decimal(str(round(c, 4))).normalize()))
+    return out
+
+
+def fetch_foreign_price(symbol: str) -> tuple[Decimal, dt.date] | None:
+    """美股、日股最近一個交易日的收盤價。"""
+    rows = _yahoo_closes(symbol, "range=5d")
+    return (rows[-1][1], rows[-1][0]) if rows else None
+
+
+def fetch_foreign_month_close(symbol: str, year: int, month: int) -> tuple[Decimal, dt.date] | None:
+    """美股、日股某個月最後一個交易日的收盤價。"""
+    start = dt.datetime(year, month, 1, tzinfo=dt.UTC)
+    end = dt.datetime.combine(_month_end(year, month) + dt.timedelta(days=1), dt.time(), tzinfo=dt.UTC)
+    rows = [r for r in _yahoo_closes(symbol, f"period1={int(start.timestamp())}&period2={int(end.timestamp())}")
+            if r[0].year == year and r[0].month == month]
+    return (rows[-1][1], rows[-1][0]) if rows else None
 
 
 def _roc_date(text: str) -> dt.date | None:
@@ -135,8 +182,13 @@ def _held_symbols(db: Session, user_id: int) -> set[str]:
 def _held_currencies(db: Session, user_id: int) -> set[str]:
     from app.services import fx
 
+    from app.services import stocks
+
     book = fx.build_book(fx.list_trades(db, user_id))
-    return {cur for (cur, _form), h in book.holdings.items() if h.qty > 0 and cur != fx.TWD}
+    held = {cur for (cur, _form), h in book.holdings.items() if h.qty > 0 and cur != fx.TWD}
+    # 持有外國股票（台幣交割也一樣）：要有匯率才能換算市值
+    foreign = stocks.currency_of(db, user_id)
+    return held | {foreign[s] for s in _held_symbols(db, user_id) if s in foreign}
 
 
 def update_user(db: Session, user_id: int, prices=None, rates=None) -> Result:
@@ -155,6 +207,21 @@ def update_user(db: Session, user_id: int, prices=None, rates=None) -> Result:
 
     res = Result()
     symbols, currencies = _held_symbols(db, user_id), _held_currencies(db, user_id)
+    foreign = {s for s in symbols if s in stocks.currency_of(db, user_id)}
+    symbols -= foreign
+    for sym in sorted(foreign):
+        try:
+            found = fetch_foreign_price(sym)
+        except Exception as exc:  # noqa: BLE001
+            res.errors.append(f"{sym} 股價下載失敗：{exc}")
+            continue
+        if not found:
+            res.errors.append(f"找不到 {sym} 的收盤價")
+            continue
+        price, date = found
+        drop_newer(StockPrice, StockPrice.symbol, sym, date)
+        stocks.set_price(db, user_id, sym, date, str(price))
+        res.stocks.append(f"{sym} {price:,}")
     if symbols:
         try:
             prices = prices if prices is not None else fetch_stock_prices()
@@ -312,9 +379,21 @@ def backfill_month_ends(db: Session, user_id: int, today: dt.date | None = None,
     if get_settings().demo_mode:
         return 0
     by_month: dict[tuple[int, int], list[str]] = defaultdict(list)
-    for symbol, y, m in missing_month_ends(db, user_id, today):
-        by_month[(y, m)].append(symbol)
+    foreign = stocks.currency_of(db, user_id)
     n = 0
+    for symbol, y, m in missing_month_ends(db, user_id, today):
+        if symbol not in foreign:
+            by_month[(y, m)].append(symbol)
+            continue
+        try:  # 美股、日股：逐檔向 Yahoo 查那個月最後一個交易日
+            one = fetch_foreign_month_close(symbol, y, m)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("下載 %s %d/%02d 月底收盤價失敗：%s", symbol, y, m, exc)
+            continue
+        time.sleep(MONTH_FETCH_DELAY)
+        if one:
+            stocks.set_price(db, user_id, symbol, one[1], str(one[0]))
+            n += 1
     for k, ((y, m), symbols) in enumerate(sorted(by_month.items())):
         if limit is not None and k >= limit:
             break

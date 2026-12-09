@@ -33,6 +33,7 @@
         <span class="list-main">
           <div class="list-title">{{ p.account.name }}</div>
           <div class="list-sub" style="white-space:normal">{{ fmt_shares(p.holding.shares) }} 股 · 平均成本 {% if p.currency != "TWD" %}NT$ {{ fmt_price(p.holding.avg_cost) }}{% else %}{{ fmt_price(p.holding.avg_cost) }} · 損益平衡 {{ fmt_price(p.break_even) }}{% endif %}</div>
+          {% if p.price_gain is not none %}<div class="list-sub">未實現 {{ fmt_int(p.unrealized, True) }}：股價 {{ fmt_int(p.price_gain, True) }}・匯率 {{ fmt_int(p.fx_gain, True) }}</div>{% endif %}
         </span>
         <span class="list-amount">{{ fmt_int(p.value) }}</span>
       </div></li>

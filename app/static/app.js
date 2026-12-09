@@ -238,6 +238,7 @@ function setupStockForms(root) {
         : "台幣交割：從這個帳戶扣新台幣；填實際扣款金額最準，留空就用匯率換算。";
       const sym = q("input[name=symbol]");
       sym.placeholder = cur === "USD" ? "例如 AAPL" : cur === "JPY" ? "例如 7203" : sym.dataset.twPlaceholder;
+      form.querySelectorAll("[data-market-only]").forEach((el) => el.classList.toggle("hidden", el.dataset.marketOnly !== cur));
       const sh = q('[data-stock-kind~="buy"] input[name=shares]');
       if (sh) sh.placeholder = cur === "USD" ? "例如 10 或 0.5（可買零碎股）" : cur === "JPY" ? "通常是 100 股的倍數" : sh.dataset.twPlaceholder;
       // 隱藏區塊裡的欄位不送出（同名的 shares、tax 有兩個）
@@ -305,6 +306,20 @@ function setupStockForms(root) {
       q("[data-total-label]").textContent = kind === "buy" ? "交割金額（從帳戶扣款）" : "交割金額（存入帳戶）";
       q("[data-total]").textContent = fmt(total);
     };
+
+    // 美股股利：把填的稅前金額拆成實際入帳（70%）和預扣稅（30%）
+    form.querySelectorAll("[data-withhold]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const amt = q('[data-stock-kind="cash_dividend"] input[name=amount]');
+        const tax = btn.closest("label").querySelector("input[name=tax]");
+        const gross = num(amt);
+        if (!gross) { amt.focus(); return; }
+        const withheld = Math.round(gross * parseFloat(btn.dataset.withhold) * 100) / 100;
+        tax.value = withheld.toFixed(2);
+        amt.value = (Math.round((gross - withheld) * 100) / 100).toFixed(2);
+        preview();
+      });
+    });
 
     // 輸入代號時，自動帶出之前用過的名稱
     q("input[name=symbol]").addEventListener("change", (e) => {

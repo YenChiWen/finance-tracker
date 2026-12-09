@@ -103,6 +103,8 @@
   <label class="field" data-stock-kind="cash_dividend" data-market="fx">
     <span class="label" data-cur-label="預扣稅（選填）">預扣稅（選填）</span>
     <input class="input" name="tax" value="{{ form.tax }}" inputmode="decimal" autocomplete="off" placeholder="美股股利預扣 30%">
+    <button type="button" class="chip" data-withhold="0.3" data-market-only="USD" style="margin-top:6px">上面填的是稅前？按這裡扣 30%</button>
+    <div class="hint">台灣人領美股股利一般預扣 30%；日股預扣率依券商與身分不同，直接填就好。</div>
   </label>
 
   {# 外國股票：換算新台幣 #}

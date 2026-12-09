@@ -148,3 +148,43 @@ def test_foreign_form_round_trip(client, logged_in, db, user, tw_settled):  # no
     assert t.symbol == "AAPL" and t.units == "0.5" and t.amount == 2_432
     page = logged_in.get(f"/stocks/{t.id}/edit").text
     assert 'value="USD" checked' in page and 'value="0.5"' in page
+
+
+def test_unrealized_split_into_price_and_fx(db, user, tw_settled):
+    # 買 10 股 @ 100 美元、匯率 30 → 成本 30,000；之後股價 120、匯率 32 → 市值 38,400
+    trade(db, user, tw_settled, "buy", shares="10", price="100", rate="30")
+    stocks.set_price(db, user.id, "AAPL", D2, "120")
+    fx.set_rate(db, user.id, "USD", D2, "32")
+    [pos] = stocks.overview(db, user.id, D2).positions
+    assert pos.unrealized == Decimal("8400")
+    assert pos.price_gain == Decimal("6000")  # (1,200 − 1,000) 美元 × 30
+    assert pos.fx_gain == Decimal("2400")  # 1,200 美元 × (32 − 30)
+    # 賣掉一半：原幣成本照比例移出
+    trade(db, user, tw_settled, "sell", shares="5", price="120", rate="32", date=D3)
+    h = stocks.build_book(stocks.list_trades(db, user.id))[0].get(tw_settled.id, "AAPL")
+    assert h.fx_cost == Decimal("500") and h.cost == Decimal("15000")
+
+
+def test_market_update_fetches_foreign_prices_and_rates(db, user, tw_settled, monkeypatch):
+    from app.services import market
+
+    trade(db, user, tw_settled, "buy", shares="2", price="100", rate="30")
+    asked = []
+    monkeypatch.setattr(market, "fetch_foreign_price", lambda s: asked.append(s) or (Decimal("110"), D2))
+    monkeypatch.setattr(market, "fetch_stock_prices", lambda: (_ for _ in ()).throw(AssertionError("沒有台股")))
+    monkeypatch.setattr(market, "fetch_fx_rates", lambda: ({"USD": Decimal("31.5")}, D2))
+    res = market.update_user(db, user.id)
+    assert asked == ["AAPL"] and not res.errors
+    assert stocks.latest_price(db, user.id, "AAPL") == (Decimal("110"), D2)
+    assert fx.latest_rate(db, user.id, "USD")[0] == Decimal("31.5")  # 台幣交割也要有匯率才能算市值
+
+
+def test_month_end_backfill_uses_foreign_source(db, user, tw_settled, monkeypatch):
+    from app.services import market
+
+    trade(db, user, tw_settled, "buy", shares="1", price="100", rate="30", date=dt.date(2025, 1, 10))
+    monkeypatch.setattr(market, "MONTH_FETCH_DELAY", 0)
+    monkeypatch.setattr(market, "month_market_close", lambda y, m: (_ for _ in ()).throw(AssertionError("台股來源")))
+    monkeypatch.setattr(market, "fetch_foreign_month_close", lambda s, y, m: (Decimal("100") + m, market._month_end(y, m)))
+    n = market.backfill_month_ends(db, user.id, today=dt.date(2025, 3, 15))
+    assert n == 2 and stocks.latest_price(db, user.id, "AAPL", dt.date(2025, 2, 28))[0] == Decimal("102")

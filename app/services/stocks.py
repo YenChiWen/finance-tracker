@@ -151,6 +151,7 @@ class Lot:
     date: dt.date
     shares: int
     cost: Decimal
+    fcost: Decimal = Decimal(0)  # 外國股票：原幣成本（含手續費），用來把損益拆成股價和匯率兩部分
 
 
 @dataclass
@@ -174,6 +175,11 @@ class Holding:
         return sum((lot.cost for lot in self.lots), Decimal(0))
 
     @property
+    def fx_cost(self) -> Decimal:
+        """外國股票：還沒賣掉那幾批的原幣成本。"""
+        return sum((lot.fcost for lot in self.lots), Decimal(0))
+
+    @property
     def avg_cost(self) -> Decimal | None:
         shares = self.shares
         return self.cost / shares if shares else None
@@ -194,8 +200,10 @@ class Holding:
                 break
             take = min(shares, lot.shares)
             part = lot.cost if take == lot.shares else lot.cost * take / lot.shares
+            fpart = lot.fcost if take == lot.shares else lot.fcost * take / lot.shares
             lot.shares -= take
             lot.cost -= part
+            lot.fcost -= fpart
             out += part
             shares -= take
         self.lots = [lot for lot in self.lots if lot.shares]
@@ -234,7 +242,8 @@ class Book:
         if t.name:
             h.name = t.name
         if t.kind == StockKind.BUY:
-            h.lots.append(Lot(t.date, t.qty, Decimal(t.amount)))
+            fcost = Decimal(t.fx_amount) / 100 if t.is_foreign and t.fx_amount else Decimal(0)
+            h.lots.append(Lot(t.date, t.qty, Decimal(t.amount), fcost))
         elif t.kind == StockKind.STOCK_DIVIDEND:
             if h.lots:
                 h.add_stock_dividend(t.qty)
@@ -488,6 +497,20 @@ class Position:
         if self.unrealized is None or not self.holding.cost:
             return None
         return self.unrealized / self.holding.cost * 100
+
+    @property
+    def price_gain(self) -> Decimal | None:
+        """外國股票未實現損益裡「股價漲跌」的部分：原幣賺賠 × 買進時的平均匯率。"""
+        h = self.holding
+        if self.currency == "TWD" or self.price is None or self.unrealized is None or not h.fx_cost:
+            return None
+        return (self.price * h.shares - h.fx_cost) * (h.cost / h.fx_cost)
+
+    @property
+    def fx_gain(self) -> Decimal | None:
+        """外國股票未實現損益裡「匯率變動」的部分（其餘就是匯差）。"""
+        pg = self.price_gain
+        return self.unrealized - pg if pg is not None else None
 
     @property
     def break_even(self) -> Decimal | None:
