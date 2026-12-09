@@ -121,3 +121,31 @@ def test_admin_delete_blocked_when_sale_needs_buy(client, user, db):
     assert db.get(StockTrade, buy.id) is not None
     r = client.get("/admin/stock-trade/list?error=" + "不能刪除")
     assert "alert(" in r.text
+
+
+def test_admin_edit_blocked_when_sale_needs_buy(client, user, db):
+    """從資料庫頁把買進股數改少，後面的賣出不夠就不能存；新增超賣的賣出也一樣。"""
+    import datetime as dt
+
+    from app.models import StockTrade
+    from app.services import stocks
+
+    broker = account_svc.create(db, user.id, "交割戶", AccountType.BANK, use_stock=True)
+    kw = dict(account_id=broker.id, symbol="2330", name="", fee="", tax="", amount="", note="")
+    buy = stocks.create(db, user.id, kind="buy", date=dt.date(2024, 1, 10), shares="100", price="100", **kw)
+    stocks.create(db, user.id, kind="sell", date=dt.date(2024, 1, 20), shares="50", price="110", **kw)
+    login(client, "alice")
+    form = {"date": "2024-01-10", "kind": "buy", "account": str(broker.id), "symbol": "2330", "name": "",
+            "shares": "10", "price": "100", "fee": "0", "tax": "0", "amount": "1000", "note": ""}
+    r = client.post(f"/admin/stock-trade/edit/{buy.id}", data=form)
+    assert r.status_code == 400 and "不能存檔" in r.text
+    db.expire_all()
+    assert db.get(StockTrade, buy.id).shares == 100
+    # 改成合理的股數可以存
+    r = client.post(f"/admin/stock-trade/edit/{buy.id}", data={**form, "shares": "80"}, follow_redirects=False)
+    assert r.status_code == 302
+    db.expire_all()
+    assert db.get(StockTrade, buy.id).shares == 80
+    # 新增一筆超賣的賣出也會擋
+    r = client.post("/admin/stock-trade/create", data={**form, "kind": "sell", "date": "2024-02-01", "shares": "999"})
+    assert r.status_code == 400 and "不能存檔" in r.text

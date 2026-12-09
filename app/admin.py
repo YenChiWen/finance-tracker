@@ -158,6 +158,41 @@ class _Base(ModelView):
     async def on_model_delete(self, model, request) -> None:
         _backup_before_change()
 
+    async def insert_model(self, request: Request, data: dict):
+        if self.model not in _CHECKED_ON_DELETE:
+            return await super().insert_model(request, data)
+        return self._save_checked(request, data, None)
+
+    async def update_model(self, request: Request, pk, data: dict):
+        if self.model not in _CHECKED_ON_DELETE:
+            return await super().update_model(request, pk, data)
+        return self._save_checked(request, data, pk)
+
+    def _save_checked(self, request: Request, data: dict, pk):
+        """新增或修改股票、外匯、申購、質押：存之前重算一次持股，賣超過持有量就擋下（和記帳頁一樣）。"""
+        from sqladmin._queries import Query
+
+        if _scope() == _NOBODY:
+            raise ValueError("沒有可以操作的使用者")
+        with session_factory()(expire_on_commit=False) as db:
+            if pk is None:
+                obj = self.model()
+            else:
+                obj = db.get(self.model, int(pk))
+                if obj is None or obj.user_id != _scope():
+                    raise ValueError("找不到這筆資料")
+            _backup_before_change()
+            obj = Query(self)._set_attributes_sync(db, obj, data)
+            obj.user_id = _scope()
+            db.add(obj)
+            try:
+                _check_holdings(db, obj.user_id)
+            except ServiceError as exc:
+                db.rollback()
+                raise ValueError(f"不能存檔：存了之後{exc}") from exc
+            db.commit()
+            return obj
+
     async def delete_model(self, request: Request, pk) -> None:
         # 股票、外匯、申購、質押：刪掉之後重算一次，後面的賣出或質押不夠就擋下（和記帳頁一樣）
         if self.model not in _CHECKED_ON_DELETE:
