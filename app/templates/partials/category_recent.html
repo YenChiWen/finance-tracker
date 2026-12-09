@@ -1,0 +1,16 @@
+{# 分類頁「N 筆紀錄」的小視窗：最近的紀錄，點了開那一筆 #}
+{% if txs %}
+<ul class="list">
+  {% for t in txs %}
+  {% set url = "/transactions/" ~ t.id ~ "/edit?month=" ~ t.date.strftime("%Y-%m") %}
+  <li><a class="cat-pop-row" href="{{ url }}" hx-get="{{ url }}" hx-target="#sheet-content">
+    <span>{{ t.date.year }}/{{ t.date.month }}/{{ t.date.day }}</span>
+    <span class="muted cat-pop-note">{{ t.category.name }}{% if t.note %} · {{ t.note }}{% endif %}</span>
+    <span class="{{ 'income' if t.type == 'income' else 'expense' }}">{{ "{:,}".format(t.amount) }}</span>
+  </a></li>
+  {% endfor %}
+</ul>
+{% if txs|length >= 50 %}<div class="small muted" style="padding:8px 12px">只列最近 50 筆</div>{% endif %}
+{% else %}
+<div class="small muted" style="padding:10px 12px">沒有紀錄</div>
+{% endif %}

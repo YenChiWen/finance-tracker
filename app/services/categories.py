@@ -84,14 +84,25 @@ def tree(db: Session, user_id: int, kind: str, active_only: bool = False) -> lis
     return result
 
 
-def usage_counts(db: Session, user_id: int) -> dict[int, int]:
-    """每個分類被多少筆交易使用（含已刪除的交易）。"""
-    rows = db.execute(
-        select(Transaction.category_id, func.count())
-        .where(Transaction.user_id == user_id, Transaction.category_id.is_not(None))
-        .group_by(Transaction.category_id)
-    )
+def usage_counts(db: Session, user_id: int, live_only: bool = False) -> dict[int, int]:
+    """每個分類被多少筆交易使用。預設含已刪除的交易（刪分類時要一起搬）；live_only 只算還在的。"""
+    stmt = (select(Transaction.category_id, func.count())
+            .where(Transaction.user_id == user_id, Transaction.category_id.is_not(None)))
+    if live_only:
+        stmt = stmt.where(Transaction.deleted_at.is_(None))
+    rows = db.execute(stmt.group_by(Transaction.category_id))
     return {cid: n for cid, n in rows}
+
+
+def recent_transactions(db: Session, user_id: int, category_ids: list[int], limit: int = 50) -> list[Transaction]:
+    """分類（含子分類）底下最近的紀錄，給分類頁的小視窗用。"""
+    return list(db.scalars(
+        select(Transaction)
+        .where(Transaction.user_id == user_id, Transaction.deleted_at.is_(None),
+               Transaction.category_id.in_(category_ids))
+        .order_by(Transaction.date.desc(), Transaction.id.desc())
+        .limit(limit)
+    ))
 
 
 def get(db: Session, user_id: int, category_id: int) -> Category:

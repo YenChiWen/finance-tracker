@@ -50,10 +50,25 @@ def categories_page(
             "kind_label": KIND_LABELS[kind],
             "active_tree": [(t, subs) for t, subs in full if t.is_active],
             "inactive_tree": [(t, subs) for t, subs in full if not t.is_active],
-            "usage": category_svc.usage_counts(db, user.id),
+            "usage": category_svc.usage_counts(db, user.id, live_only=True),
+            "usage_all": category_svc.usage_counts(db, user.id),
             "can_reset": tx_count == 0,
         },
     )
+
+
+@router.get("/{category_id}/recent")
+def category_recent(
+    request: Request,
+    category_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """分類頁點「N 筆紀錄」跳出的小視窗：最近的日期，點了開那一筆。"""
+    cat = category_svc.get(db, user.id, category_id)
+    ids = [cat.id] + [c.id for c in category_svc.list_categories(db, user.id) if c.parent_id == cat.id]
+    txs = category_svc.recent_transactions(db, user.id, ids)
+    return templates.TemplateResponse(request, "partials/category_recent.html", {"txs": txs})
 
 
 # ---------------------------------------------------------------- 新增

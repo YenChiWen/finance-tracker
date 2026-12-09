@@ -421,3 +421,10 @@ document.addEventListener("DOMContentLoaded", () => {
   setupStockForms(document);
   setupAiCopy(document);
 });
+
+// 分類頁「N 筆紀錄」小視窗：點外面或點了某一筆就收起來
+document.addEventListener("click", (e) => {
+  document.querySelectorAll("details.cat-pop[open]").forEach((d) => {
+    if (!d.contains(e.target) || e.target.closest(".cat-pop-row")) d.removeAttribute("open");
+  });
+});

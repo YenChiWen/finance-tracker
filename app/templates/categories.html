@@ -7,9 +7,17 @@
     <span class="icon">{{ top.display_icon }}</span>
     <span class="list-main">
       <div class="list-title">{{ top.name }}</div>
-      {% set ns = namespace(n=usage.get(top.id, 0)) %}
-      {% for s in subs %}{% set ns.n = ns.n + usage.get(s.id, 0) %}{% endfor %}
-      <div class="list-sub">{{ ns.n }} 筆紀錄</div>
+      {% set ns = namespace(n=usage.get(top.id, 0), all=usage_all.get(top.id, 0)) %}
+      {% for s in subs %}{% set ns.n = ns.n + usage.get(s.id, 0) %}{% set ns.all = ns.all + usage_all.get(s.id, 0) %}{% endfor %}
+      <div class="list-sub">
+        {% if ns.n %}
+        <details class="cat-pop">
+          <summary hx-get="/categories/{{ top.id }}/recent" hx-target="next .cat-pop-body" hx-trigger="click once">{{ ns.n }} 筆紀錄 ▾</summary>
+          <div class="cat-pop-body card"><div class="small muted" style="padding:10px 12px">載入中…</div></div>
+        </details>
+        {% else %}0 筆紀錄{% endif %}
+        {% if ns.all > ns.n %}<span class="muted">（另有 {{ ns.all - ns.n }} 筆已刪除）</span>{% endif %}
+      </div>
     </span>
     {% if active %}
     <form class="row" style="gap:0" hx-post="/categories/{{ top.id }}/move" hx-swap="none">

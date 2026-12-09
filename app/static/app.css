@@ -573,3 +573,14 @@ ul.statement .list-amount { display: flex; flex-direction: column; align-items: 
 /* 小標籤，例如資料版本的「使用中」 */
 .badge { display: inline-block; font-size: .72rem; font-weight: 600; padding: 1px 8px; border-radius: 999px;
          background: var(--income-soft, rgba(34,197,94,.15)); color: var(--income, #16a34a); vertical-align: middle; }
+
+/* 分類頁「N 筆紀錄」小視窗 */
+.cat-item { position: relative; }
+.cat-pop { display: inline; }
+.cat-pop > summary { display: inline; cursor: pointer; list-style: none; color: var(--accent, inherit); text-decoration: underline dotted; }
+.cat-pop > summary::-webkit-details-marker { display: none; }
+.cat-pop-body { position: absolute; left: 56px; right: 16px; top: 52px; z-index: 30; max-height: 320px; overflow-y: auto;
+  white-space: normal; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.cat-pop-row { display: flex; gap: 10px; align-items: baseline; padding: 8px 12px; color: var(--text); text-decoration: none; font-size: .85rem; }
+.cat-pop-row:hover { background: var(--surface-2); }
+.cat-pop-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
