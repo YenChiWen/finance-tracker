@@ -27,6 +27,7 @@ def _choices(db: Session, user: User) -> dict:
     from app.services import fx, loans, pledges, properties, stocks
 
     accounts = account_svc.list_accounts(db, user.id, active_only=True)
+    open_loans = [l for l in loans.list_loans(db, user.id) if not loans.state_of(l).is_closed]
     acc = lambda items: [(str(a.id), f"{a.icon} {a.name}") for a in items]  # noqa: E731
     return {
         "account": acc(accounts),
@@ -37,12 +38,16 @@ def _choices(db: Session, user: User) -> dict:
                              category_svc.list_categories(db, user.id, CategoryKind.EXPENSE, active_only=True)],
         "category_income": [(str(c.id), c.full_name) for c in
                             category_svc.list_categories(db, user.id, CategoryKind.INCOME, active_only=True)],
-        "loan": [(str(l.id), l.name + ("（借出）" if l.is_lend else "")) for l in loans.list_loans(db, user.id)
-                 if not loans.state_of(l).is_closed],
+        "loan": [(str(l.id), l.name + ("（借出）" if l.is_lend else "")) for l in open_loans],
         "pledge": [(str(st.pledge.id), f"{st.pledge.symbol} {st.pledge.date:%Y/%m/%d} 借 {st.pledge.principal:,}")
                    for st in pledges.states(db, user.id)],
         "property": [(str(p.id), p.name) for p in properties.list_properties(db, user.id)],
         "currency": list(fx.CURRENCIES),
+        # 貸款下拉選單分兩區：自己借的（繳款）和借給別人的（收款），不要穿插
+        "loan_groups": [(title, items) for title, items in (
+            ("繳款（借入）", [(str(l.id), l.name) for l in open_loans if not l.is_lend]),
+            ("收款（借出）", [(str(l.id), l.name) for l in open_loans if l.is_lend]),
+        ) if items],
     }
 
 

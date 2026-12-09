@@ -146,3 +146,15 @@ def test_shortcut_pages(logged_in, db, user, bank, home):  # noqa: F811
     assert "hx-swap-oob" in r.text and bal(db, user, home) == 11_000
     logged_in.post(f"/shortcuts/{sc.id}/delete", headers=h)
     assert svc.list_all(db, user.id) == []
+
+
+def test_loan_choices_grouped_by_direction(db, user, bank, loan):
+    """快捷鍵的貸款下拉選單：繳款（借入）和收款（借出）分成兩區。"""
+    from app.routers.shortcuts import _choices
+
+    lend = loans.create(db, user.id, kind="credit", direction="lend", name="借給朋友", counterparty="",
+                        date=dt.date(2026, 11, 2), principal="50000", paid_before="", rate="0",
+                        term_months="10", grace_months="", method="annuity", pay_day="", account_id=bank.id,
+                        pay_account_id=bank.id, property_id="", note="")
+    groups = dict(_choices(db, user)["loan_groups"])
+    assert groups == {"繳款（借入）": [(str(loan.id), "信貸")], "收款（借出）": [(str(lend.id), "借給朋友")]}
