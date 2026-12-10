@@ -55,9 +55,31 @@
     <a href="/stocks/rebates{{ vs }}" style="border-left:0;border-top:1px solid var(--border);color:inherit;text-decoration:none"><div class="k">手續費折讓 ›</div><div class="v income">{{ fmt_int(rebates) }}</div></a>
     {% endif %}
     {% if principal %}
-    {% set gain = ov.unrealized + ov.realized + ov.dividends + rebates %}
+    {% set gain = ov.unrealized + ov.realized + ov.dividends %}
+    {% set gain2 = gain + rebates %}
     <a href="/stocks/deposits{{ vs }}" style="{{ 'border-left:0;' if not rebates }}border-top:1px solid var(--border);color:inherit;text-decoration:none"><div class="k">投入本金 ›</div><div class="v">{{ fmt_int(principal) }}</div></a>
-    <div style="border-top:1px solid var(--border);{{ 'border-left:0;grid-column:1/-1' if rebates }}"><div class="k">總報酬{% if rebates %}（含折讓）{% endif %}</div><div class="v {{ 'income' if gain > 0 else 'expense' if gain < 0 }}">{{ fmt_int(gain, True) }}<span style="font-size:.8em">（{{ fmt_pct(gain / principal * 100) }}）</span></div></div>
+    <div style="border-top:1px solid var(--border);{{ 'border-left:0;grid-column:1/-1' if rebates }}">
+      <div class="k">總報酬{% if rebates %} <label class="small" style="cursor:pointer"><input type="checkbox" id="gain-rebate"> 含折讓</label>{% endif %}</div>
+      <div class="v gain-ex {{ 'income' if gain > 0 else 'expense' if gain < 0 }}">{{ fmt_int(gain, True) }}<span style="font-size:.8em">（{{ fmt_pct(gain / principal * 100) }}）</span></div>
+      {% if rebates %}
+      <div class="v gain-in {{ 'income' if gain2 > 0 else 'expense' if gain2 < 0 }}" hidden>{{ fmt_int(gain2, True) }}<span style="font-size:.8em">（{{ fmt_pct(gain2 / principal * 100) }}）</span></div>
+      {% endif %}
+    </div>
+    {% if rebates %}
+    <script>
+      (() => {
+        const cb = document.getElementById("gain-rebate");
+        const show = () => {
+          document.querySelector(".gain-ex").hidden = cb.checked;
+          document.querySelector(".gain-in").hidden = !cb.checked;
+          localStorage.setItem("gainRebate", cb.checked ? "1" : "");
+        };
+        cb.checked = localStorage.getItem("gainRebate") === "1";
+        cb.addEventListener("change", show);
+        show();
+      })();
+    </script>
+    {% endif %}
     {% endif %}
   </div>
 
