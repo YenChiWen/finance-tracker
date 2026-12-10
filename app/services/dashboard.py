@@ -87,6 +87,7 @@ def build(db: Session, user_id: int, today: dt.date | None = None) -> Dashboard:
     from app.services import reminders as reminder_svc
     from app.services import shortcuts as sc_svc
     from app.services import stock_deposits as dep_svc
+    from app.services import stock_rebates as rb_svc
     from app.services import stocks
 
     today = today or dt.date.today()
@@ -121,7 +122,7 @@ def build(db: Session, user_id: int, today: dt.date | None = None) -> Dashboard:
         net_worth=ov.net_worth, assets=ov.total_assets, liabilities=ov.total_liabilities,
         net_change_month=change, trend=ov.trend,
         income=income, expense=expense, expense_top=top,
-        stock_value=sov.total_value, stock_gain=sov.unrealized + sov.realized + sov.dividends,
+        stock_value=sov.total_value, stock_gain=sov.unrealized + sov.realized + sov.dividends + rb_svc.total(db, user_id),
         stock_principal=dep_svc.total(db, user_id),
         cash=cash, upcoming=_upcoming(db, user_id, today, reminders),
     )

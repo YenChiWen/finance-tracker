@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}手續費折讓 · 記帳本{% endblock %}
+{% block content %}
+<div class="stack">
+  <a class="small back-link" href="/stocks{{ vs }}">‹ 股票</a>
+  <div class="row">
+    <h1>手續費折讓</h1>
+    <div class="spacer"></div>
+    {% if has_accounts %}
+    {% set nq = "?view=" ~ view ~ ("&account_id=" ~ account.id if account else "") %}
+    <a class="btn btn-primary btn-sm" href="/stocks/rebates/new{{ nq }}" hx-get="/stocks/rebates/new{{ nq }}" hx-target="#sheet-content">＋ 折讓</a>
+    {% endif %}
+  </div>
+
+  {% if own_accounts|length > 1 or managed_accounts %}
+  <nav class="tabs tabs-scroll" aria-label="交割帳戶">
+    <a href="/stocks/rebates" class="{{ 'active' if view == '' }}">全部</a>
+    {% for a in own_accounts %}
+    <a href="/stocks/rebates?view=a{{ a.id }}" class="{{ 'active' if view == 'a' ~ a.id }}">{{ a.icon }} {{ a.name }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  {% if managed_accounts %}
+  <nav class="tabs tabs-scroll tabs-managed" aria-label="代管帳戶">
+    <a href="/stocks/rebates?view=managed" class="{{ 'active' if view == 'managed' }}">全部代管</a>
+    {% for a in managed_accounts %}
+    <a href="/stocks/rebates?view=a{{ a.id }}" class="{{ 'active' if view == 'a' ~ a.id }}">{{ a.icon }} {{ a.name }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+
+  <div class="card stats" style="grid-template-columns:1fr">
+    <div><div class="k">累計折讓</div><div class="v income">{{ fmt_int(total) }}</div></div>
+  </div>
+  <p class="small muted" style="margin:-4px 0 0">券商退回的手續費。會存進帳戶，算進股票總報酬，不算一般收入。</p>
+
+  {% for y in years %}
+  {% set dq = "?view=" ~ view %}
+  <div>
+    <div class="section-title"><h3>{{ y.year }}</h3><span class="small muted">{{ y.rows|length }} 筆 · 合計 {{ fmt_int(y.total) }}</span></div>
+    <ul class="card list">
+      {% for r in y.rows %}
+      {% set url = "/stocks/rebates/" ~ r.id ~ "/edit" ~ dq %}
+      <li>
+        <a class="list-row" href="{{ url }}" hx-get="{{ url }}" hx-target="#sheet-content">
+          <span class="icon sm">🎟️</span>
+          <span class="list-main">
+            <div class="list-title">{{ "%d/%d/%d"|format(r.date.year, r.date.month, r.date.day) }}</div>
+            <div class="list-sub">{{ r.account.name }}{% if r.note %} · {{ r.note }}{% endif %}</div>
+          </span>
+          <span class="list-amount"><span class="income">{{ fmt_int(r.amount, True) }}</span></span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% else %}
+  <div class="card empty small">還沒有折讓紀錄</div>
+  {% endfor %}
+</div>
+{% endblock %}

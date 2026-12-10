@@ -757,3 +757,19 @@ class Shortcut(TimestampMixin, Base):
     @property
     def fields(self) -> dict:
         return json.loads(self.data or "{}")
+
+
+class StockRebate(TimestampMixin, Base):
+    """券商退回的股票手續費（折讓）：錢存進帳戶，算進股票的總報酬，不算一般收入。"""
+
+    __tablename__ = "stock_rebates"
+    __table_args__ = (CheckConstraint("amount > 0", name="ck_stock_rebate_amount"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), index=True)
+    date: Mapped[dt.date] = mapped_column(Date, index=True)
+    amount: Mapped[int] = mapped_column(Integer)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+    account: Mapped[Account] = relationship(lazy="joined")

@@ -1,0 +1,40 @@
+<div class="sheet-head">
+  <h2>{{ "編輯折讓" if rebate else "新增折讓" }}</h2>
+  <button type="button" class="btn btn-sm btn-ghost" onclick="closeSheet()" aria-label="關閉">✕</button>
+</div>
+{% set action = "/stocks/rebates/" ~ rebate.id if rebate else "/stocks/rebates" %}
+<form class="sheet-body" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#sheet-content">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  <input type="hidden" name="view" value="{{ view }}">
+  <div class="grid2">
+    <label class="field">
+      <span class="label">日期</span>
+      <input class="input" type="date" name="date" value="{{ form.date }}" required>
+    </label>
+    <label class="field">
+      <span class="label">金額</span>
+      <input class="input" name="amount" value="{{ form.amount }}" inputmode="numeric" autocomplete="off" required>
+    </label>
+  </div>
+  <div class="field">
+    <span class="label">存入帳戶</span>
+    <div class="chips scroll">
+      {% for a in accounts %}
+      <input type="radio" name="account_id" id="rb-acc-{{ a.id }}" value="{{ a.id }}" {% if form.account_id == a.id %}checked{% endif %}>
+      <label class="chip" for="rb-acc-{{ a.id }}">{{ a.icon }} {{ a.name }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  <label class="field">
+    <span class="label">備註</span>
+    <input class="input" name="note" value="{{ form.note }}" autocomplete="off">
+  </label>
+  <button class="btn btn-primary btn-block" type="submit">{{ "儲存" if rebate else "記下" }}</button>
+</form>
+{% if rebate %}
+<form method="post" action="/stocks/rebates/{{ rebate.id }}/delete" hx-post="/stocks/rebates/{{ rebate.id }}/delete"
+      hx-confirm="刪除這筆折讓？" style="padding:0 16px 16px">
+  <input type="hidden" name="view" value="{{ view }}">
+  <button class="btn btn-block btn-danger" type="submit">刪除</button>
+</form>
+{% endif %}

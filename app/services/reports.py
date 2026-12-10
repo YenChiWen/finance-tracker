@@ -576,6 +576,11 @@ def activities(db: Session, user_id: int, start: dt.date, end: dt.date, net: int
                 add("fx", t.account_id, -((t.from_amount or 0) // 100))
             if t.to_currency == fx.TWD:
                 add("fx", t.account_id, t.to_amount // 100)
+    from app.services import stock_rebates
+
+    for r in stock_rebates.list_all(db, user_id, managed=None):
+        if inside(r.date):
+            add("rebate", r.account_id, r.amount)
     for p in pledges.list_pledges(db, user_id):
         if inside(p.date):
             add("pledge", p.loan_account_id, p.principal)
@@ -599,6 +604,7 @@ def activities(db: Session, user_id: int, start: dt.date, end: dt.date, net: int
         "loan": ("貸款：借入／還本金", "🏛️", "/loans"),
         "pledge": ("股票質押：借入／還款", "🔒", "/stocks#pledges"),
         "stock": ("股票：買進／賣出", "📈", "/stocks"),
+        "rebate": ("股票：手續費折讓", "🎟️", "/stocks/rebates"),
         "fx": ("換匯", "💱", "/fx"),
         "property": ("不動產：購入／出售", "🏠", "/properties"),
         "lend": ("借給別人：借出／收回", "🤝", "/loans"),

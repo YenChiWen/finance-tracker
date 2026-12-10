@@ -243,6 +243,14 @@ def generate(db: Session, user_id: int, today: dt.date | None = None, seed: int 
     stock(month_start(4) + dt.timedelta(days=20), "cash_dividend", "0050", names["0050"], amount="1200")
     stock(month_start(2) + dt.timedelta(days=18), "cash_dividend", "00878", names["00878"], amount="216")
     stock(month_start(5) + dt.timedelta(days=18), "cash_dividend", "00878", names["00878"], amount="480")
+    # ---- 手續費折讓：券商每月 13 號左右退回上個月的部分手續費
+    from app.services import stock_rebates
+
+    for i, amt in ((1, 42), (2, 18), (3, 35), (4, 27), (5, 31)):
+        d = month_start(i) + dt.timedelta(days=12)
+        if d <= today:
+            stock_rebates.create(db, user_id, account_id=bank.id, date=d, amount=str(amt))
+            stats.transactions += 1
     for i in range(6):
         d = min(month_end(i), today)
         for sym, ps in prices.items():

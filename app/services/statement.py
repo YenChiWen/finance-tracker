@@ -103,6 +103,14 @@ def _subscription_entries(db, user_id, acc, start, end) -> list[Entry]:
     return out
 
 
+def _rebate_entries(db, user_id, acc, start, end) -> list[Entry]:
+    from app.services import stock_rebates
+
+    return [Entry(r.date, "股票手續費折讓", " · ".join(x for x in ("股票", r.note) if x), r.amount,
+                  f"/stocks/rebates/{r.id}/edit", True, 62_000_000 + r.id)
+            for r in stock_rebates.list_all(db, user_id, managed=None, account_id=acc.id) if start <= r.date <= end]
+
+
 def _pledge_entries(db, user_id, acc, start, end) -> list[Entry]:
     from app.services import pledges
 
@@ -155,7 +163,7 @@ def statement(db, user_id: int, account_id: int, start: dt.date, end: dt.date) -
     acc = account_svc.get(db, user_id, account_id)
     opening = account_svc.balances(db, user_id, start - dt.timedelta(days=1)).get(acc.id, 0)
     entries = []
-    for fn in (_tx_entries, _stock_entries, _subscription_entries, _fx_entries, _pledge_entries, _loan_entries, _property_entries):
+    for fn in (_tx_entries, _stock_entries, _subscription_entries, _rebate_entries, _fx_entries, _pledge_entries, _loan_entries, _property_entries):
         entries += fn(db, user_id, acc, start, end)
     # 期初日當天才開始的帳戶：期初餘額在那天加進來
     if acc.opening_date and start <= acc.opening_date <= end and acc.opening_balance:

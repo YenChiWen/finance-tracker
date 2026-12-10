@@ -276,6 +276,7 @@ VIEWS = [
     _view(m.LoanPayment, "貸款繳款", "fa-solid fa-receipt"),
     _view(m.StockDeposit, "股票入金", "fa-solid fa-piggy-bank"),
     _view(m.StockSubscription, "股票申購", "fa-solid fa-ticket"),
+    _view(m.StockRebate, "手續費折讓", "fa-solid fa-rotate-left"),
     _view(m.RecurringRule, "固定收支", "fa-solid fa-repeat", ["name"]),
     _view(m.Shortcut, "快捷鍵", "fa-solid fa-bolt", ["name"]),
 ]

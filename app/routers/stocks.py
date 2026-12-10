@@ -128,7 +128,10 @@ def stocks_page(
     tr = tr if tr in TREND_RANGES else "2"
     from app.services import stock_deposits as dep_svc
 
+    from app.services import stock_rebates as rb_svc
+
     principal = dep_svc.total(db, user.id, **scope)
+    rebates = rb_svc.total(db, user.id, **scope)
     trend_chart = stock_svc.trend_chart(stock_svc.trend(db, user.id, TREND_RANGES[tr][1], **scope))
     ov = stock_svc.overview(db, user.id, **scope)
     year_stats = stock_svc.year_stats(db, user.id, year, **scope)
@@ -169,7 +172,7 @@ def stocks_page(
             "closed_pledges": closed,
             "locked": pledge_svc.pledged_shares(db, user.id),
             "names_map": stock_svc.names(db, user.id),
-            "principal": principal,
+            "principal": principal, "rebates": rebates,
             "trend": trend_chart, "tr": tr, "trend_ranges": TREND_RANGES,
             **FMT,
         },
@@ -672,6 +675,102 @@ def delete_deposit(request: Request, dep_id: int, view: str = Form(""),
 
     dep_svc.delete(db, user.id, dep_id)
     return _dep_done(request, view)
+
+
+# ---------------------------------------------------------------- 手續費折讓
+
+
+def _rb_form(r=None, account_id=None) -> dict:
+    if r is None:
+        return {"date": dt.date.today().isoformat(), "account_id": account_id, "amount": "", "note": ""}
+    return {"date": r.date.isoformat(), "account_id": r.account_id, "amount": str(r.amount), "note": r.note}
+
+
+def _rb_sheet(request, db, user, *, form, rebate=None, error=None, view=""):
+    accounts = stock_svc.settlement_accounts(db, user.id, rebate.account_id if rebate else None)
+    if form.get("account_id") is None and accounts:
+        form["account_id"] = accounts[0].id
+    return templates.TemplateResponse(request, "partials/rebate_sheet.html", {
+        "user": user, "form": form, "rebate": rebate, "error": error, "accounts": accounts, "view": view,
+    })
+
+
+@router.get("/rebates")
+def rebates_page(request: Request, view: str = "", user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from app.services import stock_rebates as rb_svc
+
+    v = _view(view, db, user)
+    rows = rb_svc.list_all(db, user.id, managed=v["managed"], account_id=v["account_id"])
+    years = [(y, list(items)) for y, items in groupby(rows, key=lambda r: r.date.year)]
+    tab_accounts = stock_svc.trading_accounts(db, user.id)
+    return templates.TemplateResponse(request, "stock_rebates.html", {
+        "user": user, "years": [{"year": y, "rows": items, "total": sum(r.amount for r in items)} for y, items in years],
+        "total": sum(r.amount for r in rows),
+        "own_accounts": [a for a in tab_accounts if not a.managed],
+        "managed_accounts": [a for a in tab_accounts if a.managed],
+        "has_accounts": bool(stock_svc.settlement_accounts(db, user.id)), **v, **FMT,
+    })
+
+
+@router.get("/rebates/new")
+def new_rebate(request: Request, account_id: str = "", view: str = "",
+               user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _rb_sheet(request, db, user, form=_rb_form(account_id=int(account_id) if account_id.isdigit() else None), view=view)
+
+
+@router.get("/rebates/{rebate_id}/edit")
+def edit_rebate(request: Request, rebate_id: int, view: str = "",
+                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from app.services import stock_rebates as rb_svc
+
+    r = rb_svc.get(db, user.id, rebate_id)
+    return _rb_sheet(request, db, user, form=_rb_form(r), rebate=r, view=view)
+
+
+def _rb_done(request, view: str):
+    return done(request, "/stocks/rebates" + (f"?view={view}" if view else ""))
+
+
+def _rb_save(request, db, user, rebate_id, date, account_id, amount, note, view):
+    from app.services import stock_rebates as rb_svc
+
+    form = {"date": date, "account_id": int(account_id) if account_id.isdigit() else None, "amount": amount, "note": note}
+    try:
+        if form["account_id"] is None:
+            raise ServiceError("請選帳戶")
+        kw = {"account_id": form["account_id"], "date": opt_date(date), "amount": amount, "note": note}
+        if rebate_id is None:
+            rb_svc.create(db, user.id, **kw)
+        else:
+            rb_svc.update(db, user.id, rebate_id, **kw)
+    except ServiceError as exc:
+        db.rollback()
+        r = rb_svc.get(db, user.id, rebate_id) if rebate_id is not None else None
+        return _rb_sheet(request, db, user, form=form, rebate=r, error=str(exc), view=view)
+    return _rb_done(request, view)
+
+
+@router.post("/rebates")
+def create_rebate(request: Request, date: str = Form(""), account_id: str = Form(""), amount: str = Form(""),
+                  note: str = Form(""), view: str = Form(""),
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _rb_save(request, db, user, None, date, account_id, amount, note, view)
+
+
+@router.post("/rebates/{rebate_id}")
+def update_rebate(request: Request, rebate_id: int, date: str = Form(""), account_id: str = Form(""),
+                  amount: str = Form(""), note: str = Form(""), view: str = Form(""),
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _rb_save(request, db, user, rebate_id, date, account_id, amount, note, view)
+
+
+@router.post("/rebates/{rebate_id}/delete")
+def delete_rebate(request: Request, rebate_id: int, view: str = Form(""),
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from app.services import stock_rebates as rb_svc
+
+    rb_svc.delete(db, user.id, rebate_id)
+    return _rb_done(request, view)
 
 
 @router.get("/{trade_id}/edit")

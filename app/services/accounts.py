@@ -285,6 +285,12 @@ def balances(db: Session, user_id: int, as_of: dt.date | None = None) -> dict[in
     for account_id, delta in subscriptions.twd_flows(db, user_id, as_of).items():
         result[account_id] = result.get(account_id, 0) + delta
 
+    # 股票手續費折讓：券商退回的手續費存入帳戶
+    from app.services import stock_rebates
+
+    for account_id, delta in stock_rebates.twd_flows(db, user_id, as_of).items():
+        result[account_id] = result.get(account_id, 0) + delta
+
     # 股票質押：借款撥入、還款與付息
     from app.services import pledges
 
