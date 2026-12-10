@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 
 from sqlalchemy import case, event, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.models import AccountType, StockKind, StockPrice, StockTrade
 from app.services import accounts as account_svc
@@ -152,6 +152,24 @@ class Lot:
     shares: int
     cost: Decimal
     fcost: Decimal = Decimal(0)  # 外國股票：原幣成本（含手續費），用來把損益拆成股價和匯率兩部分
+    locks: dict[int, int] = field(default_factory=dict)  # 質押 id → 這批被凍結的股數（質押中不能賣）
+
+    @property
+    def free(self):
+        """沒被質押凍結、可以賣的股數。"""
+        return self.shares - sum(self.locks.values())
+
+    def _trim_locks(self) -> None:
+        """賣掉的股數超過可用股數時（資料不完整），凍結的股數跟著減，不超過這批剩下的股數。"""
+        over = sum(self.locks.values()) - self.shares
+        for pid in list(self.locks):
+            if over <= 0:
+                break
+            cut = min(over, self.locks[pid])
+            self.locks[pid] -= cut
+            over -= cut
+            if not self.locks[pid]:
+                del self.locks[pid]
 
 
 @dataclass
@@ -192,13 +210,15 @@ class Holding:
         keep = 1 - FEE_RATE * discount_of(acc) - tax_rate(self.symbol)
         return self.cost / (shares * keep)
 
-    def _take(self, lots: list[Lot], shares: int) -> Decimal:
-        """從 lots（依序）扣掉 shares 股，回傳扣掉的成本。"""
+    def _take(self, lots: list[Lot], shares, free_only: bool = False) -> Decimal:
+        """從 lots（依序）扣掉 shares 股，回傳扣掉的成本。free_only：只扣沒被質押凍結的部分。"""
         out = Decimal(0)
         for lot in lots:
             if not shares:
                 break
-            take = min(shares, lot.shares)
+            take = min(shares, lot.free if free_only else lot.shares)
+            if take <= 0:
+                continue
             part = lot.cost if take == lot.shares else lot.cost * take / lot.shares
             fpart = lot.fcost if take == lot.shares else lot.fcost * take / lot.shares
             lot.shares -= take
@@ -206,8 +226,40 @@ class Holding:
             lot.fcost -= fpart
             out += part
             shares -= take
+            lot._trim_locks()
         self.lots = [lot for lot in self.lots if lot.shares]
         return out
+
+    def take_fifo(self, lots: list[Lot], shares) -> Decimal:
+        """先扣沒被質押的批次（先進先出）；不夠時（資料不完整）才扣質押中的。"""
+        before = sum(lot.shares for lot in lots)
+        out = self._take(lots, shares, free_only=True)
+        rest = shares - (before - sum(lot.shares for lot in lots))
+        if rest:
+            out += self._take([lot for lot in lots if lot.shares], rest)
+        return out
+
+    def lock(self, pledge_id: int, shares) -> None:
+        """質押：從最早買進、還沒被凍結的批次開始凍結。"""
+        for lot in self.lots:
+            if shares <= 0:
+                break
+            n = min(shares, lot.free)
+            if n > 0:
+                lot.locks[pledge_id] = lot.locks.get(pledge_id, 0) + n
+                shares -= n
+
+    def unlock(self, pledge_id: int, shares) -> None:
+        """解除質押：這筆質押凍結的股數，從最早的批次開始解凍。"""
+        for lot in self.lots:
+            if shares <= 0:
+                break
+            n = min(shares, lot.locks.get(pledge_id, 0))
+            if n:
+                lot.locks[pledge_id] -= n
+                if not lot.locks[pledge_id]:
+                    del lot.locks[pledge_id]
+                shares -= n
 
     def add_stock_dividend(self, shares) -> None:
         """配股：按各批股數比例分配，總成本不變（尾數給最後一批）。"""
@@ -258,12 +310,12 @@ class Book:
                     f"{t.date:%Y/%m/%d} 賣出 {t.symbol} {fmt_shares(sell)} 股，但當時只有 {fmt_shares(held)} 股"
                 )
             today = [lot for lot in h.lots if lot.date == t.date]
-            matched = min(sell, sum(lot.shares for lot in today))
-            cost_out = h._take(today, matched) if matched else Decimal(0)
+            matched = min(sell, sum(max(lot.free, 0) for lot in today))
+            cost_out = h._take(today, matched, free_only=True) if matched else Decimal(0)
             if matched:
                 self.day_trades[t.id] = matched
             if sell - matched:
-                cost_out += h._take(list(h.lots), sell - matched)
+                cost_out += h.take_fifo(list(h.lots), sell - matched)
             gain = Decimal(t.amount) - cost_out
             h.realized += gain
             return gain
@@ -366,9 +418,49 @@ def day_buy_shares(db: Session, user_id: int, account_id: int, symbol: str, date
     return max(0, buys - sells)
 
 
-def build_book(trades: list[StockTrade]) -> tuple[Book, dict[int, Decimal]]:
+def _pledge_moves(db: Session, user_id: int) -> list[tuple]:
+    """質押凍結／解凍的時間表：(日期, 順序, 帳戶, 代號, 質押 id, 股數)。順序 0＝解除、1＝質押或增加擔保。"""
+    cache = _cache(db)
+    key = ("pledge_moves", user_id)
+    if key not in cache:
+        from app.models import PledgeEventKind, StockPledge
+
+        moves = []
+        for p in db.scalars(select(StockPledge).where(StockPledge.user_id == user_id)).unique():
+            moves.append((p.date, 1, p.account_id, p.symbol, p.id, p.shares))
+            for e in p.events:
+                if e.kind == PledgeEventKind.ADD and e.shares:
+                    moves.append((e.date, 1, p.account_id, p.symbol, p.id, e.shares))
+                elif e.kind == PledgeEventKind.RELEASE and e.shares:
+                    moves.append((e.date, 0, p.account_id, p.symbol, p.id, -e.shares))
+        moves.sort(key=lambda m: (m[0], m[1], m[4]))
+        cache[key] = moves
+    return cache[key]
+
+
+def build_book(trades: list[StockTrade], moves: list[tuple] | None = None) -> tuple[Book, dict[int, Decimal]]:
+    """依序套用紀錄。質押中的股數會被凍結，賣出時先進先出只扣沒被凍結的批次。
+
+    同一天的順序：買進 → 解除質押 → 質押 → 賣出。"""
     book, realized = Book(), {}
+    if moves is None:
+        moves = []
+        db = next((s for s in (object_session(t) for t in trades) if s is not None), None)
+        if db is not None:
+            moves = _pledge_moves(db, trades[0].user_id)
+    i = 0
+
+    def apply_moves(until: dt.date, inclusive: bool) -> None:
+        nonlocal i
+        while i < len(moves) and (moves[i][0] < until or (inclusive and moves[i][0] == until)):
+            date, _, acc, symbol, pid, n = moves[i]
+            i += 1
+            h = book.holdings.get((acc, symbol))
+            if h is not None:
+                h.lock(pid, n) if n > 0 else h.unlock(pid, -n)
+
     for t in trades:
+        apply_moves(t.date, t.kind == StockKind.SELL)
         gain = book.apply(t)
         if t.kind == StockKind.SELL:
             realized[t.id] = gain

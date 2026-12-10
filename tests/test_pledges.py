@@ -167,3 +167,36 @@ def test_stock_page_account_tabs(logged_in, db, user, broker):
     assert "鴻海" in only and "台積電" not in only
     assert f"account_id={other.id}" in only  # 記一筆預設這個帳戶
     assert logged_in.get("/stocks?view=a99999").status_code == 200  # 找不到的帳戶就看全部
+
+
+def _buy(db, user, broker, date, shares, price):
+    stocks.create(db, user.id, kind="buy", date=date, account_id=broker.id, symbol="2330", name="台積電",
+                  shares=str(shares), price=str(price), fee="0", tax="", amount=str(shares * price), note="")
+
+
+def _sell(db, user, broker, date, shares, price):
+    return stocks.create(db, user.id, kind="sell", date=date, account_id=broker.id, symbol="2330", name="台積電",
+                         shares=str(shares), price=str(price), fee="0", tax="0", amount=str(shares * price), note="")
+
+
+def _gain(db, user, trade):
+    _, realized = stocks.build_book(stocks.list_trades(db, user.id))
+    return realized[trade.id]
+
+
+def test_sell_skips_pledged_lots(db, user, broker):
+    """質押凍結最早的 1,000 股（成本 100），後來買的 500 股（成本 200）才是能賣的。"""
+    pledge(db, user, broker, shares="1000")
+    _buy(db, user, broker, D3, 500, 200)
+    t = _sell(db, user, broker, D4, 500, 210)
+    assert _gain(db, user, t) == 500 * 10
+    h = stocks.build_book(stocks.list_trades(db, user.id))[0].get(broker.id, "2330")
+    assert h.shares == 1000 and h.lots[0].date == D1  # 剩下的是質押中那批
+
+
+def test_released_lots_sold_first_again(db, user, broker):
+    p = pledge(db, user, broker, shares="1000")
+    _buy(db, user, broker, D3, 500, 200)
+    pledges.add_event(db, user.id, p.id, kind="release", date=D4, shares="1000")
+    t = _sell(db, user, broker, D4, 500, 210)  # 同一天先解除再賣：照先進先出賣最早那批
+    assert _gain(db, user, t) == 500 * 110 - 71  # 第一批成本含手續費 142
