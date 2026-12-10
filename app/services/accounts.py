@@ -200,7 +200,14 @@ def transaction_count(db: Session, user_id: int, account_id: int) -> int:
             StockTrade.user_id == user_id, StockTrade.account_id == account_id
         )
     ) or 0
-    from app.models import StockPledge, StockPledgeEvent
+    from app.models import (
+        RecurringRule,
+        StockDeposit,
+        StockPledge,
+        StockPledgeEvent,
+        StockRebate,
+        StockSubscription,
+    )
 
     pledge = db.scalar(
         select(func.count()).select_from(StockPledge).where(
@@ -213,9 +220,40 @@ def transaction_count(db: Session, user_id: int, account_id: int) -> int:
             StockPledgeEvent.user_id == user_id, StockPledgeEvent.account_id == account_id
         )
     ) or 0
+    extras = (
+        (
+            db.scalar(
+                select(func.count()).select_from(StockRebate).where(
+                    StockRebate.user_id == user_id, StockRebate.account_id == account_id
+                )
+            ) or 0
+        )
+        + (
+            db.scalar(
+                select(func.count()).select_from(StockSubscription).where(
+                    StockSubscription.user_id == user_id, StockSubscription.account_id == account_id
+                )
+            ) or 0
+        )
+        + (
+            db.scalar(
+                select(func.count()).select_from(StockDeposit).where(
+                    StockDeposit.user_id == user_id, StockDeposit.account_id == account_id
+                )
+            ) or 0
+        )
+        + (
+            db.scalar(
+                select(func.count()).select_from(RecurringRule).where(
+                    RecurringRule.user_id == user_id,
+                    (RecurringRule.account_id == account_id) | (RecurringRule.to_account_id == account_id),
+                )
+            ) or 0
+        )
+    )
     from app.services import loans, properties
 
-    return (tx + fx + stock + pledge + loans.count_for_account(db, user_id, account_id)
+    return (tx + fx + stock + pledge + extras + loans.count_for_account(db, user_id, account_id)
             + properties.count_for_account(db, user_id, account_id))
 
 

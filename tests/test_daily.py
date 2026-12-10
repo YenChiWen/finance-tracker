@@ -216,4 +216,38 @@ def test_edit_refreshes_list_with_new_category(db, user, client, logged_in):  # 
     form["category_id"] = str(fun.id)
     r = client.post(f"/transactions/{tx.id}", data=form, headers={
         "HX-Request": "true", "HX-Current-URL": f"http://x/transactions?month=2026-11&category={food.id}"})
-    assert "這個月還沒有紀錄" in r.text.split('id="tx-list"')[1]
+    assert "沒有符合條件的紀錄" in r.text.split('id="tx-list"')[1]
+
+
+def test_card_reminder_skips_balance_outside_window_and_keeps_overdue(db, user, monkeypatch):
+    import datetime as dt
+
+    from app.models import AccountType
+    from app.services import accounts as account_svc
+    from app.services import reminders, transactions as tx_svc
+
+    food = category_svc.get_or_create_path(db, user.id, "expense", "飲食")
+    c = account_svc.create(db, user.id, "測試卡", AccountType.CREDIT_CARD, statement_day=10, due_day=25)
+    tx_svc.create(db, user.id, date=dt.date(2026, 3, 5), type_="expense", amount=500,
+                  account_id=c.id, category_id=food.id)
+
+    calls = 0
+    orig = account_svc.balances
+
+    def spy(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(account_svc, "balances", spy)
+    # 離繳款日 3/25 還有 12 天（> SOON_DAYS）：完全不應呼叫 balances()
+    assert reminders._cards(db, user.id, dt.date(2026, 3, 13)) == []
+    assert calls == 0
+
+    # 距離繳款日 3 天：應提醒 warn
+    rems = reminders._cards(db, user.id, dt.date(2026, 3, 22))
+    assert len(rems) == 1 and rems[0].level == "warn" and rems[0].amount == 500
+
+    # 已逾期（3/27，超過 3/25 繳款日）：仍應提醒 danger
+    overdue = reminders._cards(db, user.id, dt.date(2026, 3, 27))
+    assert len(overdue) == 1 and overdue[0].level == "danger" and overdue[0].amount == 500

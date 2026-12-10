@@ -82,7 +82,7 @@
         </thead>
         <tbody>
           {% for s in year_stats %}
-          <tr class="{{ 'eq' if s.month == month }}" style="{{ 'background:var(--primary-soft)' if s.month == month }}">
+          <tr class="{{ 'eq row-current' if s.month == month }}">
             <td><a href="/fx?month={{ year }}-{{ '%02d' % s.month }}{{ vq }}#month">{{ s.month }} 月</a></td>
             <td class="{{ 'dim' if not s.count }}">{{ s.count or "–" }}</td>
             <td class="{{ 'dim' if not s.twd_in }}">{{ "{:,}".format(s.twd_in) if s.twd_in else "–" }}</td>

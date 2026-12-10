@@ -46,7 +46,7 @@
   </div>
   {% else %}
   {% set ratio = report.debt_ratio[-1] %}
-  <div class="card stats" style="grid-template-columns:repeat(4,1fr)">
+  <div class="card stats stats-4">
     <div><div class="k">總資產</div><div class="v income">{{ report.total_assets[-1]|money }}</div></div>
     <div><div class="k">總負債</div><div class="v expense">{{ report.total_liabilities[-1]|money }}</div></div>
     <div><div class="k">淨值</div><div class="v {{ 'expense' if report.net_worth[-1] < 0 }}">{{ report.net_worth[-1]|money }}</div></div>

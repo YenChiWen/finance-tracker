@@ -1,7 +1,7 @@
 {# 股票、外匯頁：立即下載最新收盤價與匯率（每天下午也會自動更新） #}
 {% set market_msg = request.session.pop("market_msg", None) %}
 <form method="post" action="/market/update" class="market-update small">
-  <input type="hidden" name="back" value="{{ request.url.path }}">
+  <input type="hidden" name="back" value="{{ request.url.path ~ ('?' ~ request.url.query if request.url.query else '') }}">
   {% if market_msg %}<span class="muted">{{ market_msg }}</span>{% else %}<span class="muted">每天 15:00 後自動更新</span>{% endif %}
   <button class="btn btn-sm btn-ghost" type="submit">⟳ 立即更新</button>
 </form>

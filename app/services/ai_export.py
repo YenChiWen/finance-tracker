@@ -180,7 +180,7 @@ def balance_text(db: Session, user_id: int, today: dt.date | None = None) -> str
     cash = sum(g.subtotal[-1] for g in sheet.assets if g.label in ("現金", "銀行存款", "電子支付／儲值"))
     expense = _avg_monthly_expense(db, user_id, today)
     if expense > 0:
-        lines.append(f"現金與存款約可支應 {cash / expense:.1f} 個月的平均支出。")
+        lines.append(f"銀行存款約可支應 {cash / expense:.1f} 個月的平均支出。")
     # 貸款：種類、利率、剩幾期、占負債比例（不給名稱、銀行、金額）
     loan_lines = []
     for loan in loan_svc.list_loans(db, user_id):

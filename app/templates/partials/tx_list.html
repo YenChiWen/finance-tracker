@@ -43,8 +43,14 @@
   {# ---------------- 整月清單 ---------------- #}
   {% if not days %}
   <div class="card empty">
+    {% if filter_account_id or filter_category_id or filter_query %}
+    <div class="big">🔍</div>
+    <p>沒有符合條件的紀錄</p>
+    <a class="btn btn-sm" href="/transactions?month={{ month_str }}&view={{ view }}">清除篩選</a>
+    {% else %}
     <div class="big">🧾</div>
     <p>這個月還沒有紀錄</p>
+    {% endif %}
   </div>
   {% endif %}
   {% for d, items, spent, earned in days %}

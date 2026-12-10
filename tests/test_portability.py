@@ -162,3 +162,21 @@ def test_default_admin(db):
     assert admin.is_admin and admin.username == "admin"
     assert user_svc.authenticate(db, "admin", "admin")
     assert user_svc.ensure_default_admin(db) is None
+
+
+def test_round_trip_preserves_stock_rebates(db, user, other_user, bank):
+    import datetime as dt
+    from app.services import stock_rebates
+
+    bank.use_stock = True
+    db.commit()
+    stock_rebates.create(db, user.id, account_id=bank.id, date=dt.date(2026, 2, 10), amount="350", note="2月折讓")
+    stock_rebates.create(db, user.id, account_id=bank.id, date=dt.date(2026, 3, 10), amount="420", note="3月折讓")
+    before_bal = account_svc.balances(db, user.id)[bank.id]
+
+    data = json.loads(json.dumps(portability.export_user(db, user.id)))
+    portability.import_user(db, other_user.id, data, "含折讓")
+
+    assert stock_rebates.total(db, other_user.id) == 770
+    new_bank = db.query(Account).filter_by(user_id=other_user.id, name="台新").one()
+    assert account_svc.balances(db, other_user.id)[new_bank.id] == before_bal

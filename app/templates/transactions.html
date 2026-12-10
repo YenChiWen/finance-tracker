@@ -30,6 +30,7 @@
         {% if r.rule_id %}
         <form method="post" action="/recurring/{{ r.rule_id }}/confirm" class="rem-actions">
           <input type="hidden" name="back" value="/transactions?month={{ month_str }}&view={{ view }}">
+          {% if r.due_date %}<input type="hidden" name="expected_date" value="{{ r.due_date.isoformat() }}">{% endif %}
           <input class="input rem-amount" name="amount" value="{{ r.amount }}" inputmode="decimal" aria-label="金額">
           <button class="btn btn-sm btn-primary" type="submit">記下</button>
           <button class="btn btn-sm btn-ghost" type="submit" formaction="/recurring/{{ r.rule_id }}/skip" title="這一期沒有這筆">略過</button>

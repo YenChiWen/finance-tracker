@@ -11,13 +11,13 @@
     <a class="btn btn-sm" href="/accounts/{{ acc.id }}/edit">編輯帳戶</a>
   </div>
 
-  <div class="row month-nav">
-    <a class="btn btn-sm btn-ghost" href="?month={{ prev_month }}">‹</a>
-    <strong>{{ year }} 年 {{ month }} 月</strong>
-    <a class="btn btn-sm btn-ghost" href="?month={{ next_month }}">›</a>
+  <div class="month-switch">
+    <a href="?month={{ prev_month }}" aria-label="上個月">‹</a>
+    <span class="label">{{ year }} 年 {{ month }} 月</span>
+    <a href="?month={{ next_month }}" aria-label="下個月">›</a>
   </div>
 
-  <div class="card stats">
+  <div class="card stats stats-4">
     <div><div class="k">{{ "上期尚欠" if liability else "期初餘額" }}</div><div class="v">{{ bal(st.opening) }}</div></div>
     <div><div class="k">{{ "繳款／退款" if is_card else "存入" }}</div><div class="v income">{{ st.deposits|money }}</div></div>
     <div><div class="k">{{ "刷卡" if is_card else "支出" }}</div><div class="v expense">{{ st.withdrawals|money }}</div></div>

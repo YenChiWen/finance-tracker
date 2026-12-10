@@ -65,3 +65,50 @@ def test_holdings_at_uses_month_end_price(db, user, bank):
     # 9 月底還沒有月底股價：用最近一次的價格（買進那天的成交價）
     [h] = stocks.holdings_at(db, user.id, dt.date(2026, 9, 30))
     assert (h.price, h.price_date) == (1000, dt.date(2026, 9, 1))
+
+
+def test_balance_reconcile_htmx_error_returns_200(db, user, bank):
+    from fastapi.testclient import TestClient
+
+    from app import auth
+    from app.main import app
+    from tests.conftest import PASSWORD
+
+    auth._failures.clear()
+    with TestClient(app) as client:
+        client.post("/login", data={"username": "alice", "password": PASSWORD})
+        r = client.post(
+            "/reports/balance/reconcile",
+            data={"account_id": str(bank.id), "date": END.isoformat(), "value": "bad", "note": ""},
+            headers={"HX-Request": "true"},
+        )
+        assert r.status_code == 200 and "alert-error" in r.text
+
+
+def test_balance_prices_batch_is_atomic(db, user, bank):
+    from fastapi.testclient import TestClient
+
+    from app import auth
+    from app.main import app
+    from tests.conftest import PASSWORD
+
+    bank.use_stock = True
+    db.commit()
+    stocks.create(db, user.id, kind="buy", date=dt.date(2026, 9, 1), account_id=bank.id, symbol="2330",
+                  name="台積電", shares="1000", price="1000", fee="", tax="", amount="", note="")
+    stocks.create(db, user.id, kind="buy", date=dt.date(2026, 9, 1), account_id=bank.id, symbol="0050",
+                  name="台灣50", shares="1000", price="150", fee="", tax="", amount="", note="")
+
+    auth._failures.clear()
+    with TestClient(app) as client:
+        client.post("/login", data={"username": "alice", "password": PASSWORD})
+        # 第一檔合法、第二檔格式錯誤：全部不應寫入，且 HTMX 回 200 顯示錯誤
+        r = client.post(
+            "/reports/balance/prices",
+            data={"date": END.isoformat(), "price_2330": "1200", "price_0050": "not-a-number"},
+            headers={"HX-Request": "true"},
+        )
+        assert r.status_code == 200 and "alert-error" in r.text
+
+    by_sym = {h.symbol: h for h in stocks.holdings_at(db, user.id, END)}
+    assert by_sym["2330"].price == 1000  # 沒有被部分寫入 1200

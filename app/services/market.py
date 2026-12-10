@@ -418,7 +418,7 @@ def backfill_month_ends(db: Session, user_id: int, today: dt.date | None = None,
 def update_all(db: Session) -> None:
     from app.models import User
 
-    users = list(db.scalars(select(User)))
+    users = list(db.scalars(select(User).where(User.is_admin.is_(False))))
     if not users:
         return
     try:
@@ -449,11 +449,14 @@ def start_scheduler(session_maker) -> threading.Thread:
     def loop():
         last = None
         while True:
-            now = dt.datetime.now()
-            if now.time() >= UPDATE_AFTER and last != now.date():
-                with session_maker() as db:
-                    update_all(db)
-                last = now.date()
+            try:
+                now = dt.datetime.now()
+                if now.time() >= UPDATE_AFTER and last != now.date():
+                    with session_maker() as db:
+                        update_all(db)
+                    last = now.date()
+            except Exception:  # noqa: BLE001
+                log.exception("自動更新行情排程發生錯誤，稍後重試")
             time.sleep(30 * 60)
 
     t = threading.Thread(target=loop, name="market-update", daemon=True)

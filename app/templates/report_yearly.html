@@ -72,8 +72,8 @@
       </a>
       {% endfor %}
     </div>
-    <div style="display:grid;grid-template-columns:repeat(12,1fr);gap:6px;text-align:center;margin-top:6px" class="small muted">
-      {% for m in range(1, 13) %}<span>{{ m }}月</span>{% endfor %}
+    <div class="year-bar-labels small muted">
+      {% for m in range(1, 13) %}<span>{{ m }}<span class="u">月</span></span>{% endfor %}
     </div>
     <div class="legend" style="justify-content:center;margin-top:8px">
       <span><i style="background:var(--income)"></i>收入</span>

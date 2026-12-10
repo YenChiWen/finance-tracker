@@ -6,10 +6,10 @@
 
 import calendar
 import datetime as dt
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from itertools import groupby
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -319,9 +319,14 @@ def edit_transaction(
 
 
 def _after_change(request: Request, db: Session, user: User, state):
-    """修改或刪除後：關閉視窗並更新清單或月曆。"""
+    """修改或刪除後：關閉視窗並更新清單或月曆（若從對帳單等其他頁打開，直接刷新該頁）。"""
     if not is_htmx(request):
         return RedirectResponse(_page_url(state), status_code=303)
+    current_url = request.headers.get("HX-Current-URL", "")
+    if current_url:
+        current_path = urlsplit(current_url).path
+        if current_path and current_path != "/transactions":
+            return Response(status_code=204, headers={"HX-Refresh": "true"})
     year, mon, view, day = state
     db.expire_all()  # 剛改過的紀錄：分類、帳戶等關聯要重新讀，否則清單會顯示改之前的內容
     ctx = _month_ctx(db, user, year, mon, view=view, day=day, **_current_filter(request))

@@ -16,7 +16,7 @@ from app.services import stocks as stock_svc
 from app.services import transactions as tx_svc
 from app.services.common import ServiceError
 from app.services.transactions import month_range
-from app.web import done, opt_date, parse_month, shift_month, templates
+from app.web import done, is_htmx, opt_date, parse_month, shift_month, templates
 
 router = APIRouter(prefix="/reports")
 
@@ -90,7 +90,8 @@ def _account_sheet(request, db, user, account_id: int, date: dt.date, value=None
         request, "partials/balance_adjust_sheet.html",
         {"user": user, "acc": acc, "date": date, "shown": shown, "is_card": is_card, "entry": entry,
          "value": shown if value is None else value, "note": note, "error": error},
-        status_code=400 if error else 200,
+        # htmx 預設忽略 4xx 回應，所以驗證錯誤時也回 200 讓表單能顯示錯誤訊息
+        status_code=200 if (not error or is_htmx(request)) else 400,
     )
 
 
@@ -100,7 +101,7 @@ def _price_sheet(request, db, user, date: dt.date, error=None, values=None):
         request, "partials/balance_prices_sheet.html",
         {"user": user, "date": date, "holdings": holdings, "fmt_price": stock_svc.fmt_price,
          "values": values or {}, "error": error},
-        status_code=400 if error else 200,
+        status_code=200 if (not error or is_htmx(request)) else 400,
     )
 
 
@@ -135,6 +136,7 @@ async def balance_prices(request: Request, user: User = Depends(current_user), d
     day = opt_date(str(form.get("date", "")))
     values = {k[6:]: str(v).strip() for k, v in form.items() if k.startswith("price_")}
     current = {h.symbol: h for h in stock_svc.holdings_at(db, user.id, day)}
+    pending: list[tuple[str, str]] = []
     try:
         for symbol, text in values.items():
             h = current.get(symbol)
@@ -143,7 +145,11 @@ async def balance_prices(request: Request, user: User = Depends(current_user), d
             new = stock_svc.parse_price(text)
             if h.price is not None and new == h.price:
                 continue  # 沒改的不另外存一筆
-            stock_svc.set_price(db, user.id, symbol, day, text)
+            pending.append((symbol, text))
+        for symbol, text in pending:
+            stock_svc.set_price(db, user.id, symbol, day, text, commit=False)
+        if pending:
+            db.commit()
     except ServiceError as exc:
         db.rollback()
         return _price_sheet(request, db, user, day, f"{symbol}：{exc}", values)

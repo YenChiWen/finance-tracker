@@ -58,3 +58,21 @@ def test_rebate_pages(logged_in, db, user, broker):  # noqa: F811
     assert r.status_code == 204
     assert logged_in.post(f"/stocks/rebates/{rid}/delete", headers=h).status_code == 204
     assert rb_svc.total(db, user.id) == 0
+
+
+def test_rebate_sql_aggregates_boundary_and_managed(db, user, broker):
+    assert rb_svc.total(db, user.id) == 0
+    assert rb_svc.twd_flows(db, user.id) == {}
+
+    managed = account_svc.create(db, user.id, "代管券商", AccountType.BANK, use_stock=True, managed=True)
+    rb_svc.create(db, user.id, account_id=broker.id, date=dt.date(2024, 3, 10), amount="100")
+    rb_svc.create(db, user.id, account_id=broker.id, date=dt.date(2024, 3, 20), amount="250")
+    rb_svc.create(db, user.id, account_id=managed.id, date=dt.date(2024, 3, 15), amount="500")
+
+    assert rb_svc.total(db, user.id, managed=False) == 350
+    assert rb_svc.total(db, user.id, managed=True) == 500
+    assert rb_svc.total(db, user.id, managed=None) == 850
+    assert rb_svc.total(db, user.id, account_id=broker.id) == 350
+    assert rb_svc.twd_flows(db, user.id, as_of=dt.date(2024, 3, 10)) == {broker.id: 100}
+    assert rb_svc.twd_flows(db, user.id, as_of=dt.date(2024, 3, 15)) == {broker.id: 100, managed.id: 500}
+    assert rb_svc.twd_flows(db, user.id) == {broker.id: 350, managed.id: 500}

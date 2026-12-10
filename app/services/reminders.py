@@ -21,6 +21,7 @@ class Reminder:
     href: str = ""
     rule_id: int | None = None  # 固定收支：可以直接「記下」「略過」
     amount: int | None = None
+    due_date: dt.date | None = None
 
 
 def _when(d: dt.date, today: dt.date) -> str:
@@ -47,11 +48,13 @@ def _cards(db: Session, user_id: int, today: dt.date) -> list[Reminder]:
             prev = stmt.replace(day=1) - dt.timedelta(days=1)
             stmt = recurring.on_day(prev.year, prev.month, card.statement_day)
         due = recurring.first_on_or_after(stmt + dt.timedelta(days=1), card.due_day)
+        if (due - today).days > SOON_DAYS:
+            continue
         billed = -account_svc.balances(db, user_id, stmt).get(card.id, 0)
         paid = sum(t.amount for t in tx_svc.list_between(db, user_id, stmt + dt.timedelta(days=1), today, card.id)
                    if t.type == TxType.TRANSFER and t.to_account_id == card.id)
         left = billed - paid
-        if left > 0 and (due - today).days <= SOON_DAYS:
+        if left > 0:
             out.append(Reminder("danger" if due < today else "warn", "💳", f"{card.name} 繳卡費 {left:,}",
                                 f"繳款日 {_when(due, today)}", f"/transactions?account={card.id}", amount=left))
     return out
@@ -99,7 +102,7 @@ def build(db: Session, user_id: int, today: dt.date | None = None) -> list[Remin
         Reminder("warn", r.rule.category.display_icon if r.rule.category else "🔁", f"{r.rule.name} {r.rule.amount:,}",
                  f"{'收入' if r.rule.type == TxType.INCOME else '轉帳' if r.rule.type == TxType.TRANSFER else '支出'}"
                  f" · {r.date.month}/{r.date.day} 到期 · {r.rule.account.name}",
-                 f"/recurring/{r.rule.id}/edit", rule_id=r.rule.id, amount=r.rule.amount)
+                 f"/recurring/{r.rule.id}/edit", rule_id=r.rule.id, amount=r.rule.amount, due_date=r.date)
         for r in recurring.pending(db, user_id, today)
     ]
     items += _cards(db, user_id, today) + _loans(db, user_id, today) + _pledges(db, user_id, today)

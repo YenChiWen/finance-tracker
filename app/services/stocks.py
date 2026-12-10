@@ -562,7 +562,7 @@ def twd_price(db: Session, user_id: int, symbol: str, as_of: dt.date | None = No
     return found[0] * rate if rate is not None else None
 
 
-def set_price(db: Session, user_id: int, symbol: str, date: dt.date | None, price) -> None:
+def set_price(db: Session, user_id: int, symbol: str, date: dt.date | None, price, commit: bool = True) -> None:
     symbol = (symbol or "").strip().upper()
     if not symbol:
         raise ServiceError("請輸入股票代號")
@@ -576,7 +576,8 @@ def set_price(db: Session, user_id: int, symbol: str, date: dt.date | None, pric
         existing.price = str(value)
     else:
         db.add(StockPrice(user_id=user_id, symbol=symbol, date=date, price=str(value)))
-    db.commit()
+    if commit:
+        db.commit()
 
 
 # ---------------------------------------------------------------- 總覽

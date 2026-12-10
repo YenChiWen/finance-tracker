@@ -422,9 +422,83 @@ document.addEventListener("DOMContentLoaded", () => {
   setupAiCopy(document);
 });
 
-// 分類頁「N 筆紀錄」小視窗：點外面或點了某一筆就收起來
+// 分類頁「N 筆紀錄」小視窗 & 手機底部「更多」選單：點外面（或點了某一筆）就收起來
 document.addEventListener("click", (e) => {
   document.querySelectorAll("details.cat-pop[open]").forEach((d) => {
     if (!d.contains(e.target) || e.target.closest(".cat-pop-row")) d.removeAttribute("open");
   });
+  document.querySelectorAll("details.nav-more[open]").forEach((d) => {
+    if (!d.contains(e.target)) d.removeAttribute("open");
+  });
 });
+
+// ---------------------------------------------------------------- 全域載入條、防連點、錯誤提示
+let _toastTimer = null;
+function showToast(msg, isError = false) {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle("toast-error", isError);
+  el.classList.add("show");
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+(() => {
+  let inflight = 0;
+  const locked = new WeakMap();
+  const unlock = (elt) => {
+    const btns = locked.get(elt);
+    if (!btns) return;
+    btns.forEach((b) => (b.disabled = false));
+    locked.delete(elt);
+  };
+  const endReq = (e) => {
+    inflight = Math.max(0, inflight - 1);
+    if (!inflight) document.body.classList.remove("is-loading");
+    unlock(e.detail?.elt);
+  };
+  document.addEventListener("htmx:beforeRequest", (e) => {
+    inflight += 1;
+    document.body.classList.add("is-loading");
+    const elt = e.detail?.elt;
+    if (elt && elt.tagName === "FORM") {
+      const btns = [...elt.querySelectorAll('button[type="submit"]:not(:disabled), button:not([type]):not(:disabled)')];
+      btns.forEach((b) => (b.disabled = true));
+      locked.set(elt, btns);
+    }
+  });
+  // afterRequest 成功或失敗都會觸發，所以錯誤事件只負責提示，不再扣計數
+  document.addEventListener("htmx:afterRequest", endReq);
+  document.addEventListener("htmx:sendError", () => {
+    showToast("連線失敗，請稍後再試", true);
+  });
+  document.addEventListener("htmx:responseError", (e) => {
+    const status = e.detail?.xhr?.status || 0;
+    if (status >= 500) showToast("系統發生錯誤，請稍後再試", true);
+  });
+  // 一般 POST 表單防連點（例如立即更新行情、固定收支記下）
+  document.addEventListener("submit", (e) => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement) || form.hasAttribute("hx-post") || form.method.toLowerCase() !== "post") return;
+    const submitter = e.submitter;
+    setTimeout(() => {
+      if (e.defaultPrevented) return;
+      form.querySelectorAll('button[type="submit"], button:not([type])').forEach((b) => (b.disabled = true));
+      if (form.classList.contains("market-update") && submitter) submitter.textContent = "更新中…";
+    }, 0);
+  });
+  // 用「上一頁」回到快取的頁面時，把送出時停用的按鈕恢復
+  window.addEventListener("pageshow", (e) => {
+    if (!e.persisted) return;
+    document.querySelectorAll("form button:disabled").forEach((b) => (b.disabled = false));
+    document.querySelectorAll(".market-update button").forEach((b) => (b.textContent = "⟳ 立即更新"));
+  });
+  // 明細搜尋框按「×」清空時自動恢復清單
+  document.addEventListener("search", (e) => {
+    const inp = e.target;
+    if (inp instanceof HTMLInputElement && inp.name === "q" && inp.value === "" && inp.defaultValue !== "") {
+      inp.form?.submit();
+    }
+  });
+})();

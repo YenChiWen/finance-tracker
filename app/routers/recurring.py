@@ -134,15 +134,23 @@ def toggle(rule_id: int, user: User = Depends(current_user), db: Session = Depen
     return RedirectResponse("/recurring", status_code=303)
 
 
+def _safe_back(back: str) -> str:
+    """只允許站內路徑；擋掉 //、/\\（瀏覽器會當成外部網址）與換行字元。"""
+    if not back.startswith("/") or back[1:2] in ("/", "\\") or any(c in back for c in "\r\n"):
+        return "/transactions"
+    return back
+
+
 @router.post("/{rule_id}/confirm")
 def confirm(rule_id: int, amount: str = Form(""), back: str = Form("/transactions"),
+            expected_date: str = Form(""),
             user: User = Depends(current_user), db: Session = Depends(get_db)):
-    svc.confirm(db, user.id, rule_id, amount or None)
-    return RedirectResponse(back if back.startswith("/") else "/transactions", status_code=303)
+    svc.confirm(db, user.id, rule_id, amount or None, expected_date=opt_date(expected_date))
+    return RedirectResponse(_safe_back(back), status_code=303)
 
 
 @router.post("/{rule_id}/skip")
-def skip(rule_id: int, back: str = Form("/transactions"), user: User = Depends(current_user),
-         db: Session = Depends(get_db)):
-    svc.skip(db, user.id, rule_id)
-    return RedirectResponse(back if back.startswith("/") else "/transactions", status_code=303)
+def skip(rule_id: int, back: str = Form("/transactions"), expected_date: str = Form(""),
+         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    svc.skip(db, user.id, rule_id, expected_date=opt_date(expected_date))
+    return RedirectResponse(_safe_back(back), status_code=303)

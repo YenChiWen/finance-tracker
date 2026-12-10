@@ -2,18 +2,19 @@
 {% block title %}股票 · 記帳本{% endblock %}
 {% block content %}
 <div class="stack">
-  <div class="row">
+  <div class="page-head">
     <h1>股票</h1>
-    <div class="spacer"></div>
-    <a class="btn btn-sm" href="/ai/copy?what=stocks" hx-get="/ai/copy?what=stocks" hx-target="#sheet-content" title="複製去除個資的持股摘要，貼到 AI 去問">🤖 問 AI</a>
-    <a class="btn btn-sm" href="/stocks/subscriptions">🎫 申購</a>
-    <a class="btn btn-sm" href="/stocks/deposits{{ vs }}">💰 本金</a>
-    <a class="btn btn-sm" href="/stocks/rebates{{ vs }}">🎟️ 折讓</a>
-    {% if has_accounts %}
-    <a class="btn btn-sm" href="/stocks/pledges/new" hx-get="/stocks/pledges/new" hx-target="#sheet-content">🔒 質押</a>
-    {% set nq = "?account_id=" ~ account.id if account else "" %}
-    <a class="btn btn-primary btn-sm" href="/stocks/new{{ nq }}" hx-get="/stocks/new{{ nq }}" hx-target="#sheet-content">＋ 記一筆</a>
-    {% endif %}
+    <div class="page-actions">
+      <a class="btn btn-sm" href="/ai/copy?what=stocks" hx-get="/ai/copy?what=stocks" hx-target="#sheet-content" title="複製去除個資的持股摘要，貼到 AI 去問">🤖 問 AI</a>
+      <a class="btn btn-sm" href="/stocks/subscriptions">🎫 申購</a>
+      <a class="btn btn-sm" href="/stocks/deposits{{ vs }}">💰 本金</a>
+      <a class="btn btn-sm" href="/stocks/rebates{{ vs }}">🎟️ 折讓</a>
+      {% if has_accounts %}
+      <a class="btn btn-sm" href="/stocks/pledges/new" hx-get="/stocks/pledges/new" hx-target="#sheet-content">🔒 質押</a>
+      {% set nq = "?account_id=" ~ account.id if account else "" %}
+      <a class="btn btn-primary btn-sm" href="/stocks/new{{ nq }}" hx-get="/stocks/new{{ nq }}" hx-target="#sheet-content">＋ 記一筆</a>
+      {% endif %}
+    </div>
   </div>
 
   {% if own_accounts|length > 1 or managed_accounts %}
@@ -52,7 +53,7 @@
     <div style="border-left:0;border-top:1px solid var(--border)"><div class="k">已實現損益</div><div class="v {{ 'income' if ov.realized > 0 else 'expense' if ov.realized < 0 }}">{{ fmt_int(ov.realized, True) }}</div></div>
     <div style="border-top:1px solid var(--border)"><div class="k">累計現金股利</div><div class="v income">{{ fmt_int(ov.dividends) }}</div></div>
     {% if rebates %}
-    <a href="/stocks/rebates{{ vs }}" style="border-left:0;border-top:1px solid var(--border);color:inherit;text-decoration:none"><div class="k">手續費折讓 ›</div><div class="v income">{{ fmt_int(rebates) }}</div></a>
+    <a href="/stocks/rebates{{ vs }}" style="border-left:0;border-top:1px solid var(--border);{{ 'grid-column:1/-1;' if not principal }}color:inherit;text-decoration:none"><div class="k">手續費折讓 ›</div><div class="v income">{{ fmt_int(rebates) }}</div></a>
     {% endif %}
     {% if principal %}
     {% set gain = ov.unrealized + ov.realized + ov.dividends %}
@@ -88,7 +89,11 @@
   {% set t = trend %}
   <div>
     <div class="section-title"><h3>市值走勢</h3>
-      <span class="small">{% for k, r in trend_ranges.items() %}{% if k == tr %}<b>{{ r[0] }}</b>{% else %}<a href="/stocks?month={{ '%04d-%02d'|format(year, month) }}&tr={{ k }}{{ vq }}">{{ r[0] }}</a>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</span>
+      <div class="range-tabs">
+        {% for k, r in trend_ranges.items() %}
+        <a href="/stocks?month={{ '%04d-%02d'|format(year, month) }}&tr={{ k }}{{ vq }}" class="{{ 'active' if k == tr }}">{{ r[0] }}</a>
+        {% endfor %}
+      </div>
     </div>
     <div class="card">
       <svg class="trend stock-trend" viewBox="0 0 {{ t.width }} {{ t.height }}" role="img" aria-label="每月底股票市值與持股成本">
@@ -175,10 +180,10 @@
                  href="/stocks/new?symbol={{ h.symbol }}&kind=sell&account_id={{ h.account_id }}" hx-get="/stocks/new?symbol={{ h.symbol }}&kind=sell&account_id={{ h.account_id }}" hx-target="#sheet-content">賣出</a>
             </div>
           </span>
-          <span style="text-align:right">
+          <span class="stock-right">
             <div class="list-amount">{{ fmt_int(p.value) }}</div>
             {% if p.unrealized is not none %}
-            <div class="small {{ 'income' if p.unrealized > 0 else 'expense' if p.unrealized < 0 else 'muted' }}">
+            <div class="small num {{ 'income' if p.unrealized > 0 else 'expense' if p.unrealized < 0 else 'muted' }}">
               {{ fmt_int(p.unrealized, True) }}（{{ fmt_pct(p.unrealized_pct) }}）
             </div>
             {% endif %}
@@ -206,7 +211,7 @@
         <div style="border-left:0;border-top:1px solid var(--border)"><div class="k">擔保市值</div><div class="v">{{ fmt_int(g.collateral_value) }}</div></div>
         <div style="border-top:1px solid var(--border)"><div class="k">估計應計利息</div><div class="v">{{ fmt_int(g.accrued_interest) }}</div></div>
       </div>
-      {% if lv[1] %}<div class="alert {{ 'alert-error' if g.level == 'danger' }}" style="margin:8px;{{ '' if g.level == 'danger' else 'background:#fff4d6;color:#8a5a00' }}">⚠️ {{ g.account.name }} 整戶維持率{{ lv[1] }}</div>{% endif %}
+      {% if lv[1] %}<div class="alert {{ 'alert-error' if g.level == 'danger' else 'alert-warn' }}" style="margin:8px">⚠️ {{ g.account.name }} 整戶維持率{{ lv[1] }}</div>{% endif %}
       <ul class="list" style="border-top:1px solid var(--border)">
         {% for st in g.states %}
         <li>
@@ -257,7 +262,7 @@
         </thead>
         <tbody>
           {% for s in year_stats %}
-          <tr style="{{ 'background:var(--primary-soft)' if s.month == month }}">
+          <tr class="{{ 'row-current' if s.month == month }}">
             <td><a href="/stocks?month={{ year }}-{{ '%02d' % s.month }}{{ vq }}#month">{{ s.month }} 月</a></td>
             <td class="{{ 'dim' if not s.count }}">{{ s.count or "–" }}</td>
             <td class="{{ 'dim' if not s.bought }}">{{ fmt_int(s.bought) if s.bought else "–" }}</td>

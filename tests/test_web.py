@@ -215,3 +215,112 @@ def test_done_refreshes_when_target_is_same_page():
     assert same.headers.get("HX-Refresh") == "true"
     other = done(req("http://x/transactions"), "/stocks#pledges")
     assert other.headers.get("HX-Redirect") == "/stocks#pledges"
+
+
+def test_edit_tx_from_statement_triggers_refresh(logged_in, db, user, bank):
+    import datetime as dt
+
+    from app.services import transactions as tx_svc
+
+    food = category_svc.get_or_create_path(db, user.id, CategoryKind.EXPENSE, "飲食>午餐")
+    db.commit()
+    tx = tx_svc.create(db, user.id, date=dt.date(2026, 3, 5), type_="expense", amount=100,
+                       account_id=bank.id, category_id=food.id, note="麵")
+
+    r = logged_in.post(
+        f"/transactions/{tx.id}",
+        data={"month": "2026-03", "date": "2026-03-05", "type": "expense", "amount": "120",
+              "account_id": str(bank.id), "category_id": str(food.id), "note": "大碗麵"},
+        headers={"HX-Request": "true", "HX-Current-URL": f"http://testserver/accounts/{bank.id}?month=2026-03"},
+    )
+    assert r.status_code == 204 and r.headers.get("HX-Refresh") == "true"
+
+
+def test_market_update_keeps_view_query_and_blocks_external(logged_in, monkeypatch):
+    from app.services import market as market_svc
+
+    monkeypatch.setattr(market_svc, "update_user", lambda db, uid: type("R", (), {"message": "已更新"})())
+    r = logged_in.post("/market/update", data={"back": "/stocks?view=a6"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/stocks?view=a6"
+
+    bad = logged_in.post("/market/update", data={"back": "//evil.example/x"}, follow_redirects=False)
+    assert bad.status_code == 303 and bad.headers["location"] == "/stocks"
+
+
+def test_account_delete_blocked_by_rebate_deposit_subscription_recurring(db, user):
+    import datetime as dt
+
+    from app.models import AccountType, TxType
+    from app.services import accounts as account_svc
+    from app.services import recurring, stock_deposits, stock_rebates, subscriptions
+    from app.services.common import ServiceError
+
+    food = category_svc.get_or_create_path(db, user.id, CategoryKind.EXPENSE, "飲食>午餐")
+    db.commit()
+
+    a1 = account_svc.create(db, user.id, "有折讓", AccountType.BANK, use_stock=True)
+    stock_rebates.create(db, user.id, account_id=a1.id, date=dt.date(2026, 1, 5), amount="100")
+    with pytest.raises(ServiceError):
+        account_svc.delete(db, user.id, a1.id)
+
+    a2 = account_svc.create(db, user.id, "有本金", AccountType.BANK, use_stock=True)
+    stock_deposits.create(db, user.id, account_id=a2.id, date=dt.date(2026, 1, 5), amount="10000")
+    with pytest.raises(ServiceError):
+        account_svc.delete(db, user.id, a2.id)
+
+    a3 = account_svc.create(db, user.id, "有申購", AccountType.BANK, use_stock=True)
+    subscriptions.create(db, user.id, date=dt.date(2026, 1, 5), account_id=a3.id, symbol="2330",
+                         name="台積電", count="1", shares="1000", price="500", deducted="",
+                         result="pending", refund_date=None, refund="", note="")
+    with pytest.raises(ServiceError):
+        account_svc.delete(db, user.id, a3.id)
+
+    a4 = account_svc.create(db, user.id, "有固定收支", AccountType.BANK)
+    recurring.create(db, user.id, name="房租", type_=TxType.EXPENSE, amount="10000",
+                     account_id=a4.id, to_account_id=None, category_id=food.id, day="5",
+                     start_date=dt.date(2026, 2, 5), end_date=None, auto=False, note="")
+    with pytest.raises(ServiceError):
+        account_svc.delete(db, user.id, a4.id)
+
+
+def test_recurring_confirm_double_submit_is_idempotent(logged_in, db, user, bank):
+    import datetime as dt
+
+    from app.models import Transaction, TxType
+    from app.services import recurring
+
+    food = category_svc.get_or_create_path(db, user.id, CategoryKind.EXPENSE, "飲食>房租")
+    db.commit()
+    due = dt.date(2026, 3, 5)
+    rule = recurring.create(db, user.id, name="房租", type_=TxType.EXPENSE, amount="10000",
+                            account_id=bank.id, to_account_id=None, category_id=food.id, day="5",
+                            start_date=due, end_date=None, auto=False, note="")
+
+    # 連點兩次帶相同 expected_date：只應記下 1 筆，且 next_date 只推進 1 個月
+    for _ in range(2):
+        r = logged_in.post(
+            f"/recurring/{rule.id}/confirm",
+            data={"amount": "10000", "back": "/transactions", "expected_date": due.isoformat()},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+
+    assert db.query(Transaction).filter_by(user_id=user.id, note="房租").count() == 1
+    db.expire_all()
+    assert recurring.get(db, user.id, rule.id).next_date == dt.date(2026, 4, 5)
+
+    # 外部跳轉（含 // 與 /\）都要退回 /transactions
+    for bad_back in ("//evil.example/x", "/\\evil.example/x"):
+        r = logged_in.post(
+            f"/recurring/{rule.id}/skip",
+            data={"back": bad_back, "expected_date": due.isoformat()},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303 and r.headers["location"] == "/transactions"
+
+
+def test_recurring_back_blocks_external_redirects():
+    from app.routers.recurring import _safe_back
+    assert _safe_back("/transactions?month=2024-01") == "/transactions?month=2024-01"
+    for bad in ("//evil.com", "/\\evil.com", "https://evil.com", "/x\r\nSet-Cookie: a=b"):
+        assert _safe_back(bad) == "/transactions"

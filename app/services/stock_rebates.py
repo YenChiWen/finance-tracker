@@ -1,9 +1,8 @@
 """股票手續費折讓：券商每月退回的手續費。錢存進帳戶（影響餘額），算進股票總報酬，不算一般收入。"""
 
 import datetime as dt
-from collections import defaultdict
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Account, StockRebate
@@ -22,16 +21,24 @@ def list_all(db: Session, user_id: int, managed: bool | None = False, account_id
 
 
 def total(db: Session, user_id: int, managed: bool | None = False, account_id: int | None = None) -> int:
-    return sum(r.amount for r in list_all(db, user_id, managed, account_id))
+    stmt = select(func.coalesce(func.sum(StockRebate.amount), 0)).where(StockRebate.user_id == user_id)
+    if account_id is not None:
+        stmt = stmt.where(StockRebate.account_id == account_id)
+    elif managed is not None:
+        stmt = stmt.join(Account, StockRebate.account_id == Account.id).where(Account.managed.is_(managed))
+    return int(db.scalar(stmt) or 0)
 
 
 def twd_flows(db: Session, user_id: int, as_of: dt.date | None = None) -> dict[int, int]:
     """折讓存入帳戶（＋）。"""
-    out: dict[int, int] = defaultdict(int)
-    for r in list_all(db, user_id, managed=None):
-        if as_of is None or r.date <= as_of:
-            out[r.account_id] += r.amount
-    return dict(out)
+    stmt = (
+        select(StockRebate.account_id, func.sum(StockRebate.amount))
+        .where(StockRebate.user_id == user_id)
+        .group_by(StockRebate.account_id)
+    )
+    if as_of is not None:
+        stmt = stmt.where(StockRebate.date <= as_of)
+    return {acc_id: int(amt) for acc_id, amt in db.execute(stmt).all() if amt}
 
 
 def get(db: Session, user_id: int, rebate_id: int) -> StockRebate:

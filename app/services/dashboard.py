@@ -111,8 +111,7 @@ def build(db: Session, user_id: int, today: dt.date | None = None) -> Dashboard:
     sov = stocks.overview(db, user_id)
     balances = account_svc.balances(db, user_id, today)
     cash = sum(balances.get(a.id, 0) for a in account_svc.list_accounts(db, user_id)
-               if a.type in (AccountType.BANK, AccountType.CASH) and not a.managed and a.track_balance
-               and not a.name.startswith("現金（舊資料）"))
+               if a.type in (AccountType.BANK, AccountType.CASH) and not a.managed and a.track_balance)
 
     return Dashboard(
         today=today,

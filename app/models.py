@@ -15,6 +15,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -227,6 +228,7 @@ class Transaction(TimestampMixin, Base):
             " OR (type IN ('expense', 'income') AND to_account_id IS NULL AND category_id IS NOT NULL)",
             name="ck_tx_shape",
         ),
+        Index("ix_transactions_user_deleted_date", "user_id", "deleted_at", "date"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -345,6 +347,7 @@ class StockTrade(TimestampMixin, Base):
     __tablename__ = "stock_trades"
     __table_args__ = (
         CheckConstraint("shares >= 0 AND fee >= 0 AND tax >= 0 AND amount >= 0", name="ck_stock_nonneg"),
+        Index("ix_stock_trades_user_date", "user_id", "date"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -763,7 +766,10 @@ class StockRebate(TimestampMixin, Base):
     """券商退回的股票手續費（折讓）：錢存進帳戶，算進股票的總報酬，不算一般收入。"""
 
     __tablename__ = "stock_rebates"
-    __table_args__ = (CheckConstraint("amount > 0", name="ck_stock_rebate_amount"),)
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_stock_rebate_amount"),
+        Index("ix_stock_rebates_user_date", "user_id", "date"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)

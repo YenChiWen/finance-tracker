@@ -7,7 +7,7 @@ import calendar
 import datetime as dt
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import select, update as sa_update
 from sqlalchemy.orm import Session
 
 from app.models import RecurringRule, TxType
@@ -112,13 +112,30 @@ def _finished(rule: RecurringRule) -> bool:
     return bool(rule.end_date and rule.next_date > rule.end_date)
 
 
-def _record(db: Session, user_id: int, rule: RecurringRule, amount=None) -> None:
+def _claim_period(db: Session, user_id: int, rule: RecurringRule, expected_date: dt.date) -> bool:
+    """用條件式更新推進 next_date，避免連點或並發請求重複記下同一期。"""
+    nxt = following(expected_date, rule.day)
+    res = db.execute(
+        sa_update(RecurringRule)
+        .where(
+            RecurringRule.id == rule.id,
+            RecurringRule.user_id == user_id,
+            RecurringRule.next_date == expected_date,
+        )
+        .values(next_date=nxt)
+    )
+    if res.rowcount != 1:
+        return False
+    rule.next_date = nxt
+    return True
+
+
+def _record(db: Session, user_id: int, rule: RecurringRule, due: dt.date, amount=None) -> None:
     tx_svc.create(
-        db, user_id, date=rule.next_date, type_=rule.type, amount=amount if amount not in (None, "") else rule.amount,
+        db, user_id, date=due, type_=rule.type, amount=amount if amount not in (None, "") else rule.amount,
         account_id=rule.account_id, to_account_id=rule.to_account_id, category_id=rule.category_id,
         note=rule.name if not rule.note else f"{rule.name} {rule.note}", commit=False,
     )
-    rule.next_date = following(rule.next_date, rule.day)
 
 
 def run_auto(db: Session, user_id: int, today: dt.date | None = None) -> int:
@@ -129,7 +146,10 @@ def run_auto(db: Session, user_id: int, today: dt.date | None = None) -> int:
         if not (rule.is_active and rule.auto and rule.account.is_active):
             continue
         while rule.next_date <= today and not _finished(rule):
-            _record(db, user_id, rule)
+            due = rule.next_date
+            if not _claim_period(db, user_id, rule, due):
+                break
+            _record(db, user_id, rule, due)
             n += 1
     if n:
         db.commit()
@@ -149,16 +169,38 @@ def pending(db: Session, user_id: int, today: dt.date | None = None) -> list[Due
             if r.is_active and not r.auto and r.next_date <= today and not _finished(r)]
 
 
-def confirm(db: Session, user_id: int, rule_id: int, amount=None) -> None:
+def confirm(
+    db: Session,
+    user_id: int,
+    rule_id: int,
+    amount=None,
+    expected_date: dt.date | None = None,
+) -> bool:
+    """記下這一期；若帶入 expected_date 且已推進過（例如連點兩下），直接略過不重複記帳。"""
     rule = get(db, user_id, rule_id)
+    if expected_date is not None and rule.next_date != expected_date:
+        return False
     if _finished(rule):
         raise ServiceError("這個固定收支已經結束了")
-    _record(db, user_id, rule, amount)
+    due = rule.next_date
+    if not _claim_period(db, user_id, rule, due):
+        return False
+    _record(db, user_id, rule, due, amount)
     db.commit()
+    return True
 
 
-def skip(db: Session, user_id: int, rule_id: int) -> None:
+def skip(
+    db: Session,
+    user_id: int,
+    rule_id: int,
+    expected_date: dt.date | None = None,
+) -> bool:
     """這一期不記（例如這個月沒有這筆），直接跳到下一期。"""
     rule = get(db, user_id, rule_id)
-    rule.next_date = following(rule.next_date, rule.day)
+    if expected_date is not None and rule.next_date != expected_date:
+        return False
+    if not _claim_period(db, user_id, rule, rule.next_date):
+        return False
     db.commit()
+    return True
