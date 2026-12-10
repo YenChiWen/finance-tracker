@@ -347,3 +347,20 @@ def test_blocked_delete_shows_popup(logged_in, db, user, broker):
     r = logged_in.post(f"/stocks/{first.id}/delete", headers={"HX-Request": "true"})
     assert "<script>alert(" in r.text and "後面的賣出會不夠" in r.text
     assert len(stocks.list_trades(db, user.id)) == 2
+
+
+def test_day_trade_matches_whole_lots_first(db, user, bank):
+    """同一天先買零股 300、再買整張 1,000，賣出 1,000：當沖配整張，留下零股那批。"""
+    import datetime as _dt
+    from app.services import stocks as _s
+    acc = bank
+    acc.use_stock = True
+    db.commit()
+    d = _dt.date(2024, 5, 2)
+    for n, p in ((300, 134), (1000, 123)):
+        _s.create(db, user.id, kind="buy", date=d, account_id=acc.id, symbol="6257", name="矽格",
+                  shares=str(n), price=str(p), fee="0", tax="", amount=str(n * p), note="")
+    _s.create(db, user.id, kind="sell", date=d, account_id=acc.id, symbol="6257", name="矽格",
+              shares="1000", price="127.5", fee="0", tax="0", amount="127500", note="")
+    h = _s.build_book(_s.list_trades(db, user.id))[0].get(acc.id, "6257")
+    assert h.shares == 300 and h.cost == 300 * 134

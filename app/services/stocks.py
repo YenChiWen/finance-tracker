@@ -152,6 +152,7 @@ class Lot:
     shares: int
     cost: Decimal
     fcost: Decimal = Decimal(0)  # 外國股票：原幣成本（含手續費），用來把損益拆成股價和匯率兩部分
+    odd: bool = False  # 零股（不是整張）：當沖時零股配零股、整股配整股
     locks: dict[int, int] = field(default_factory=dict)  # 質押 id → 這批被凍結的股數（質押中不能賣）
 
     @property
@@ -295,7 +296,7 @@ class Book:
             h.name = t.name
         if t.kind == StockKind.BUY:
             fcost = Decimal(t.fx_amount) / 100 if t.is_foreign and t.fx_amount else Decimal(0)
-            h.lots.append(Lot(t.date, t.qty, Decimal(t.amount), fcost))
+            h.lots.append(Lot(t.date, t.qty, Decimal(t.amount), fcost, odd=_is_odd(t)))
         elif t.kind == StockKind.STOCK_DIVIDEND:
             if h.lots:
                 h.add_stock_dividend(t.qty)
@@ -310,8 +311,19 @@ class Book:
                     f"{t.date:%Y/%m/%d} 賣出 {t.symbol} {fmt_shares(sell)} 股，但當時只有 {fmt_shares(held)} 股"
                 )
             today = [lot for lot in h.lots if lot.date == t.date]
-            matched = min(sell, sum(max(lot.free, 0) for lot in today))
-            cost_out = h._take(today, matched, free_only=True) if matched else Decimal(0)
+            # 當沖：整股和零股分開撮合，所以整股先配整股、零股先配零股，不夠才配另一種
+            whole = 0 if t.is_foreign else int(sell) // 1000 * 1000
+            cost_out, matched = Decimal(0), 0
+            for part, odd in ((whole, False), (sell - whole, True)):
+                lots = [lot for lot in today if lot.odd == odd]
+                n = min(part, sum(max(lot.free, 0) for lot in lots))
+                if n:
+                    cost_out += h._take(lots, n, free_only=True)
+                    matched += n
+            rest = min(sell - matched, sum(max(lot.free, 0) for lot in today if lot.shares))
+            if rest:
+                cost_out += h._take([lot for lot in today if lot.shares], rest, free_only=True)
+                matched += rest
             if matched:
                 self.day_trades[t.id] = matched
             if sell - matched:
@@ -416,6 +428,11 @@ def day_buy_shares(db: Session, user_id: int, account_id: int, symbol: str, date
     buys = sum(n for i, k, n in rows if k == StockKind.BUY.value)
     sells = sum(n for i, k, n in rows if k == StockKind.SELL.value and i != exclude_id)
     return max(0, buys - sells)
+
+
+def _is_odd(t: StockTrade) -> bool:
+    """零股買進：台股不是 1,000 股的整數倍；外國股票沒有整張，一律不算。"""
+    return not t.is_foreign and t.qty % 1000 != 0
 
 
 def _pledge_moves(db: Session, user_id: int) -> list[tuple]:
