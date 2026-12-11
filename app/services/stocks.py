@@ -812,7 +812,8 @@ def _foreign(db: Session, user_id: int, acc, out: dict, *, kind: StockKind, curr
 
 def _validated(db: Session, user_id: int, *, kind, date, account_id, symbol, name, shares, price,
                fee, tax, amount, note, keep_account_id=None, trade_id=None,
-               currency="TWD", rate="", twd_amount="") -> dict:
+               currency="TWD", rate="", twd_amount="", cash_account_id=None, ex_date=None,
+               per_share="", div_fee="10") -> dict:
     if date is None:
         raise ServiceError("請選擇日期")
     try:
@@ -834,6 +835,7 @@ def _validated(db: Session, user_id: int, *, kind, date, account_id, symbol, nam
         "name": (name or "").strip(), "note": (note or "").strip(),
         "shares": 0, "price": "", "fee": 0, "tax": 0, "amount": 0,
         "currency": "TWD", "units": None, "fx_rate": "", "fx_amount": None, "fx_fee": None, "fx_tax": None,
+        "cash_account_id": None, "ex_date": None, "div_per_share": "", "div_expected": None, "div_fee": None,
     }
     if currency != "TWD":
         return _foreign(db, user_id, acc, out, kind=kind, currency=currency, shares=shares, price=price,
@@ -862,6 +864,18 @@ def _validated(db: Session, user_id: int, *, kind, date, account_id, symbol, nam
         if not value:
             raise ServiceError("股利金額必須大於 0")
         out["amount"] = value
+        if cash_account_id and int(cash_account_id) != acc.id:
+            to = account_svc.get(db, user_id, int(cash_account_id))
+            if to.type not in (AccountType.BANK, AccountType.STORED_VALUE):
+                raise ServiceError("股利只能存到銀行或儲值帳戶")
+            out["cash_account_id"] = to.id
+        per = parse_price(per_share) if str(per_share or "").strip() else None
+        if per is not None or ex_date is not None:
+            if per is None or ex_date is None:
+                raise ServiceError("除息日和每股配息要一起填")
+            fee_value = parse_int(div_fee, "匯費", allow_blank=True) or 0
+            out.update(ex_date=ex_date, div_per_share=format(per.normalize(), "f"), div_fee=fee_value,
+                       div_expected=expected_dividend(db, user_id, acc.id, symbol, ex_date, per) - fee_value)
     else:  # 股票股利
         n = parse_int(shares, "配股股數")
         if not n:
@@ -883,9 +897,66 @@ def _check_book(db: Session, user_id: int) -> None:
         fx._check_book(db, user_id)
 
 
+def shares_before(db: Session, user_id: int, symbol: str, ex_date: dt.date) -> dict[int, Decimal]:
+    """除息日前一天收盤時，各交割戶持有這檔的股數（質押中的也算，照樣領股利）。"""
+    book, _ = build_book(list_trades(db, user_id, ex_date - dt.timedelta(days=1), managed=None))
+    return {acc: h.shares for (acc, sym), h in book.holdings.items() if sym == symbol and h.shares > 0}
+
+
+def expected_dividend(db: Session, user_id: int, account_id: int, symbol: str, ex_date: dt.date,
+                      per_share: Decimal) -> int:
+    shares = shares_before(db, user_id, symbol, ex_date).get(account_id, 0)
+    return int((Decimal(shares) * per_share).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def create_dividends(db: Session, user_id: int, *, items: list[tuple[int, str]], **common) -> list[StockTrade]:
+    """一次記好幾個證券戶的同一筆股利（各戶各一筆）；金額空白的帳戶略過。"""
+    items = [(acc, amt) for acc, amt in items if str(amt or "").strip()]
+    if not items:
+        raise ServiceError("請至少填一個證券戶的股利金額")
+    # 匯費：各自存進交割戶＝各匯一次，每戶都扣；合併匯到同一個帳戶只扣一次，
+    # 算在存入帳戶那一戶，沒有的話算在第一戶
+    ids = [acc for acc, _ in items]
+    to = common.get("cash_account_id")
+    merged = str(to or "").isdigit()
+    fee_acc = int(to) if merged and int(to) in ids else ids[0]
+    fee = common.pop("div_fee", "10")
+    trades = []
+    try:
+        for acc_id, amt in items:
+            values = _validated(db, user_id, account_id=acc_id, amount=amt, **common,
+                                div_fee=fee if not merged or acc_id == fee_acc else "0")
+            trade = StockTrade(user_id=user_id, **values)
+            db.add(trade)
+            _sync_deposits(db, trade)
+            trades.append(trade)
+        _check_book(db, user_id)
+    except ServiceError:
+        db.rollback()
+        raise
+    db.commit()
+    return trades
+
+
+def _sync_deposits(db: Session, trade: StockTrade) -> None:
+    """股利存到別的帳戶＝交割戶出金、存入帳戶入金（投入本金）。跟著股利一起重建。"""
+    from app.models import StockDeposit
+
+    db.flush()
+    for d in db.scalars(select(StockDeposit).where(StockDeposit.trade_id == trade.id)):
+        db.delete(d)
+    if trade.kind != StockKind.CASH_DIVIDEND or not trade.cash_account_id:
+        return
+    note = f"{trade.symbol} {trade.name} 股利".replace("  ", " ")
+    for acc_id, amount in ((trade.account_id, -trade.amount), (trade.cash_account_id, trade.amount)):
+        db.add(StockDeposit(user_id=trade.user_id, account_id=acc_id, date=trade.date, amount=amount,
+                            note=note, trade_id=trade.id))
+
+
 def create(db: Session, user_id: int, **kwargs) -> StockTrade:
     trade = StockTrade(user_id=user_id, **_validated(db, user_id, **kwargs))
     db.add(trade)
+    _sync_deposits(db, trade)
     try:
         _check_book(db, user_id)
     except ServiceError:
@@ -908,6 +979,7 @@ def update(db: Session, user_id: int, trade_id: int, **kwargs) -> StockTrade:
     kwargs.setdefault("trade_id", trade.id)
     for key, value in _validated(db, user_id, **kwargs).items():
         setattr(trade, key, value)
+    _sync_deposits(db, trade)
     try:
         _check_book(db, user_id)
     except ServiceError:
@@ -919,6 +991,10 @@ def update(db: Session, user_id: int, trade_id: int, **kwargs) -> StockTrade:
 
 def delete(db: Session, user_id: int, trade_id: int) -> None:
     trade = get(db, user_id, trade_id)
+    from app.models import StockDeposit
+
+    for d in db.scalars(select(StockDeposit).where(StockDeposit.trade_id == trade.id)):
+        db.delete(d)
     db.delete(trade)
     try:
         _check_book(db, user_id)
@@ -937,7 +1013,7 @@ def twd_flows(db: Session, user_id: int, as_of: dt.date | None = None) -> dict[i
         if t.kind == StockKind.BUY:
             result[t.account_id] -= t.amount
         elif t.kind in (StockKind.SELL, StockKind.CASH_DIVIDEND):
-            result[t.account_id] += t.amount
+            result[t.cash_to] += t.amount
     return dict(result)
 
 

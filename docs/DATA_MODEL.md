@@ -47,10 +47,10 @@
 
 | 資料表 | 用途 | 主要欄位 |
 |---|---|---|
-| `stock_trades` | 買進、賣出、股利 | `kind`（buy／sell／cash_dividend／stock_dividend）、`account_id`、`symbol`、`shares`、`price`、`fee`、`tax`、`amount` |
+| `stock_trades` | 買進、賣出、股利 | `kind`（buy／sell／cash_dividend／stock_dividend）、`account_id`、`symbol`、`shares`、`price`、`fee`、`tax`、`amount`；現金股利存到別的帳戶時記 `cash_account_id`（空的＝存進交割戶）；`ex_date`、`div_per_share`、`div_expected`、`div_fee`：除息日、每股配息、理論金額（除息日前一天持股 × 每股配息 − 匯費；合併匯款只扣一次）、匯費 |
 | `stock_prices` | 收盤價 | `symbol`、`date`、`price` |
 | `stock_subscriptions` | 申購抽籤 | `symbol`、`shares`、`price`、`deducted`、`result`（pending／lost／won）、`refund_date`、`refund`、`trade_id`（中籤後對應的買進） |
-| `stock_deposits` | 投入本金（入金紀錄） | `account_id`、`date`（可空白）、`amount`，只用來計算報酬率，不影響餘額 |
+| `stock_deposits` | 投入本金（入金紀錄） | `account_id`、`date`（可空白）、`amount`，只用來計算報酬率，不影響餘額；`trade_id` 有值的是股利存到別的帳戶時自動產生的出金／入金，跟著那筆股利一起改、刪 |
 | `stock_rebates` | 股票手續費折讓 | `account_id`、`date`、`amount`（> 0）；存入帳戶、算進股票總報酬與現金流量表的「財務與投資活動」，不算收入 |
 | `stock_pledges` | 股票質押借款 | `account_id`、`symbol`、`shares`、`principal`、`loan_account_id`、`rate`、`lender` |
 | `stock_pledge_events` | 質押後續事件 | `pledge_id`、`kind`（repay／interest／add／release）、`amount`、`shares` |

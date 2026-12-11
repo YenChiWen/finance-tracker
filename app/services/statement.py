@@ -55,8 +55,8 @@ def _stock_entries(db, user_id, acc, start, end) -> list[Entry]:
     from app.services import stocks
 
     out = []
-    for t in stocks.list_trades(db, user_id, end, managed=None, account_id=acc.id):
-        if t.date < start or t.kind == StockKind.STOCK_DIVIDEND or t.settles_in_fx:
+    for t in stocks.list_trades(db, user_id, end, managed=None):
+        if t.cash_to != acc.id or t.date < start or t.kind == StockKind.STOCK_DIVIDEND or t.settles_in_fx:
             continue
         amount = -t.amount if t.kind == StockKind.BUY else t.amount
         label = STOCK_KIND_LABELS.get(t.kind, t.kind)

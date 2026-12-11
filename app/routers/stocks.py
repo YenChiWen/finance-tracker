@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_user
 from app.db import get_db
-from app.models import PLEDGE_EVENT_LABELS, STOCK_KIND_LABELS, StockKind, User
+from app.models import PLEDGE_EVENT_LABELS, STOCK_KIND_LABELS, AccountType, StockKind, User
 from app.services import accounts as account_svc
 from app.services import pledges as pledge_svc
 from app.services import stocks as stock_svc
@@ -44,6 +44,9 @@ def _sheet(request: Request, db: Session, user: User, *, form: dict, trade=None,
     ctx = {
         "user": user, "form": form, "trade": trade, "error": error, "blocked": blocked, "accounts": accounts,
         "fee_rules": json.dumps(fee_rules), "day_buys": json.dumps(day_buys), "names": names,
+        "cash_accounts": [a for a in account_svc.list_accounts(db, user.id)
+                          if a.type in (AccountType.BANK, AccountType.STORED_VALUE)
+                          and (a.is_active or (trade and a.id == trade.cash_account_id))],
         "recent_symbols": stock_svc.recent_symbols(db, user.id), "markets": stock_svc.MARKETS, "names_json": json.dumps(names, ensure_ascii=False),
         **FMT,
     }
@@ -56,7 +59,8 @@ def _form_from(trade=None, default_account=None) -> dict:
         return {
             "kind": StockKind.BUY.value, "date": dt.date.today().isoformat(), "account_id": default_account,
             "symbol": "", "name": "", "shares": "", "price": "", "fee": "", "tax": "", "amount": "", "note": "",
-            "currency": "TWD", "rate": "", "twd_amount": "",
+            "currency": "TWD", "rate": "", "twd_amount": "", "cash_account_id": "",
+            "ex_date": "", "per_share": "", "div_fee": "10",
         }
     if trade.is_foreign:
         from app.services.fx import from_cents
@@ -70,25 +74,32 @@ def _form_from(trade=None, default_account=None) -> dict:
             "price": trade.price, "fee": money(trade.fx_fee), "tax": money(trade.fx_tax),
             "amount": money(trade.fx_amount) if trade.kind == StockKind.CASH_DIVIDEND else "", "note": trade.note,
             "currency": trade.currency, "rate": trade.fx_rate, "twd_amount": str(trade.amount),
+            "cash_account_id": "", "ex_date": "", "per_share": "", "div_fee": "10",
         }
     return {
         "kind": trade.kind, "date": trade.date.isoformat(), "account_id": trade.account_id,
         "symbol": trade.symbol, "name": trade.name, "shares": trade.shares or "",
         "price": trade.price, "fee": trade.fee, "tax": trade.tax,
         "amount": trade.amount if trade.kind == StockKind.CASH_DIVIDEND else "", "note": trade.note,
-        "currency": "TWD", "rate": "", "twd_amount": "",
+        "currency": "TWD", "rate": "", "twd_amount": "", "cash_account_id": trade.cash_account_id or "",
+        "ex_date": trade.ex_date.isoformat() if trade.ex_date else "", "per_share": trade.div_per_share,
+        "div_fee": "10" if trade.div_fee is None else str(trade.div_fee),
     }
 
 
 def _raw(**kw) -> dict:
     acc = kw.get("account_id") or ""
     kw["account_id"] = int(acc) if str(acc).isdigit() else None
+    to = kw.get("cash_account_id") or ""
+    kw["cash_account_id"] = int(to) if str(to).isdigit() else ""
     return kw
 
 
 def _kwargs(raw: dict) -> dict:
     out = dict(raw)
     out["date"] = opt_date(raw["date"])
+    out["ex_date"] = opt_date(raw.get("ex_date") or "")
+    out.pop("multi", None)
     return out
 
 
@@ -218,16 +229,44 @@ def create_trade(
     name: str = Form(""), shares: str = Form(""), price: str = Form(""), fee: str = Form(""),
     tax: str = Form(""), amount: str = Form(""), note: str = Form(""),
     currency: str = Form("TWD"), rate: str = Form(""), twd_amount: str = Form(""),
+    cash_account_id: str = Form(""), ex_date: str = Form(""), per_share: str = Form(""), div_fee: str = Form("10"),
+    multi_account: list[str] = Form([]), multi_amount: list[str] = Form([]),
     user: User = Depends(current_user), db: Session = Depends(get_db),
 ):
     raw = _raw(kind=kind, date=date, account_id=account_id, symbol=symbol, name=name, shares=shares,
                price=price, fee=fee, tax=tax, amount=amount, note=note,
-               currency=currency, rate=rate, twd_amount=twd_amount)
+               currency=currency, rate=rate, twd_amount=twd_amount, cash_account_id=cash_account_id,
+               ex_date=ex_date, per_share=per_share, div_fee=div_fee)
+    if multi_account:  # 現金股利一次記好幾個證券戶
+        raw["multi"] = dict(zip(multi_account, multi_amount))
+        try:
+            common = {k: v for k, v in _kwargs(raw).items() if k not in ("account_id", "amount")}
+            stock_svc.create_dividends(db, user.id, items=[(int(a), v) for a, v in raw["multi"].items()],
+                                       **common)
+        except ServiceError as exc:
+            return _sheet(request, db, user, form=raw, error=str(exc))
+        return done(request, _back(request))
     try:
         stock_svc.create(db, user.id, **_kwargs(raw))
     except ServiceError as exc:
         return _sheet(request, db, user, form=raw, error=str(exc))
     return done(request, _back(request))
+
+
+@router.get("/dividend-shares")
+def dividend_shares(symbol: str = "", ex_date: str = "", user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    """除息日前一天各證券戶的持股（給股利表單自動算金額）。"""
+    from fastapi.responses import JSONResponse
+
+    try:
+        d = opt_date(ex_date)
+    except ServiceError:
+        d = None
+    code = stock_svc.normalize_symbol(symbol, "TWD")
+    if d is None or not code:
+        return JSONResponse({})
+    return JSONResponse({str(a): str(n) for a, n in stock_svc.shares_before(db, user.id, code, d).items()})
 
 
 # ---------------------------------------------------------------- 質押（放在 /{id} 之前）
@@ -786,11 +825,13 @@ def update_trade(
     name: str = Form(""), shares: str = Form(""), price: str = Form(""), fee: str = Form(""),
     tax: str = Form(""), amount: str = Form(""), note: str = Form(""),
     currency: str = Form("TWD"), rate: str = Form(""), twd_amount: str = Form(""),
+    cash_account_id: str = Form(""), ex_date: str = Form(""), per_share: str = Form(""), div_fee: str = Form("10"),
     user: User = Depends(current_user), db: Session = Depends(get_db),
 ):
     raw = _raw(kind=kind, date=date, account_id=account_id, symbol=symbol, name=name, shares=shares,
                price=price, fee=fee, tax=tax, amount=amount, note=note,
-               currency=currency, rate=rate, twd_amount=twd_amount)
+               currency=currency, rate=rate, twd_amount=twd_amount, cash_account_id=cash_account_id,
+               ex_date=ex_date, per_share=per_share, div_fee=div_fee)
     try:
         stock_svc.update(db, user.id, trade_id, **_kwargs(raw))
     except ServiceError as exc:

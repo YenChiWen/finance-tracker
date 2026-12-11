@@ -7,7 +7,7 @@
 
 <form class="stock-form sheet-body" method="post" action="{{ action }}"
       {% if not fullpage %}hx-post="{{ action }}" hx-target="#sheet-content"{% endif %}
-      data-fee-rules='{{ fee_rules }}' data-day-buys='{{ day_buys }}' data-names='{{ names_json }}'>
+      data-fee-rules='{{ fee_rules }}' {% if editing %}data-editing="1"{% endif %} data-day-buys='{{ day_buys }}' data-names='{{ names_json }}'>
   {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
   {% include "partials/delete_blocked.html" %}
 
@@ -47,7 +47,7 @@
     </label>
   </div>
 
-  <div class="field">
+  <div class="field" data-multi-hide>
     <span class="label">交割帳戶</span>
     <div class="chips scroll">
       {% for a in accounts %}
@@ -96,10 +96,47 @@
   </label>
 
   {# 現金股利 #}
-  <label class="field" data-stock-kind="cash_dividend">
+  <label class="field" data-stock-kind="cash_dividend" data-market="tw">
+    <span class="label">除息日・每股配息（選填）</span>
+    <div class="grid2">
+      <input class="input" type="date" name="ex_date" value="{{ form.ex_date }}" aria-label="除息日">
+      <input class="input" name="per_share" value="{{ form.per_share }}" inputmode="decimal" placeholder="每股配息，例如 5" autocomplete="off" aria-label="每股配息">
+    </div>
+    <div class="grid2" style="margin-top:6px;align-items:center">
+      <span class="small muted">匯費（每次匯款）</span>
+      <input class="input" name="div_fee" value="{{ form.div_fee }}" inputmode="numeric" autocomplete="off" aria-label="匯費">
+    </div>
+    <button type="button" class="chip" data-div-calc style="margin-top:6px">用除息日前一天的持股算金額</button>
+    <div class="hint" data-div-hint>{% if editing and trade.div_expected is not none %}理論金額 {{ fmt_int(trade.div_expected) }}，實際入帳 {{ fmt_int(trade.amount) }}（差 {{ fmt_int(trade.amount - trade.div_expected, True) }}）{% else %}理論金額＝持股 × 每股配息 − 匯費；有扣二代健保的話請照實際金額改。{% endif %}</div>
+  </label>
+  {% if not editing %}
+  <div class="field" data-multi>
+    <span class="label">各證券戶股利（實際入帳，沒有就留空）</span>
+    {% for a in accounts %}
+    <div class="grid2" style="align-items:center">
+      <span>{{ a.icon }} {{ a.name }} <span class="small muted" data-multi-shares="{{ a.id }}"></span></span>
+      <input type="hidden" name="multi_account" value="{{ a.id }}">
+      <input class="input" name="multi_amount" data-multi-amount="{{ a.id }}" value="{{ (form.multi or {}).get(a.id|string, '') }}" inputmode="numeric" autocomplete="off">
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <label class="field" data-stock-kind="cash_dividend" data-multi-hide>
     <span class="label" data-cur-label="股利金額（實際入帳）">股利金額（實際入帳）</span>
     <input class="input" name="amount" value="{{ form.amount }}" inputmode="decimal" autocomplete="off">
   </label>
+  {% if cash_accounts %}
+  <label class="field" data-stock-kind="cash_dividend" data-market="tw">
+    <span class="label">存入帳戶</span>
+    <select class="input" name="cash_account_id">
+      <option value="">交割戶</option>
+      {% for a in cash_accounts %}
+      <option value="{{ a.id }}" {% if form.cash_account_id|string == a.id|string %}selected{% endif %}>{{ a.name }}</option>
+      {% endfor %}
+    </select>
+    <div class="hint">存到別的帳戶時，會自動記一筆交割戶出金、存入帳戶入金。</div>
+  </label>
+  {% endif %}
   <label class="field" data-stock-kind="cash_dividend" data-market="fx">
     <span class="label" data-cur-label="預扣稅（選填）">預扣稅（選填）</span>
     <input class="input" name="tax" value="{{ form.tax }}" inputmode="decimal" autocomplete="off" placeholder="美股股利預扣 30%">

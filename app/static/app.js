@@ -242,9 +242,16 @@ function setupStockForms(root) {
       form.querySelectorAll("[data-market-only]").forEach((el) => el.classList.toggle("hidden", el.dataset.marketOnly !== cur));
       const sh = q('[data-stock-kind~="buy"] input[name=shares]');
       if (sh) sh.placeholder = cur === "USD" ? "例如 10 或 0.5（可買零碎股）" : cur === "JPY" ? "通常是 100 股的倍數" : sh.dataset.twPlaceholder;
+      // 新增現金股利（台股）：可以一次填好幾個證券戶
+      const multi = !form.dataset.editing && kind === "cash_dividend" && !foreign;
+      form.querySelectorAll("[data-multi]").forEach((el) => el.classList.toggle("hidden", !multi));
+      form.querySelectorAll("[data-multi-hide]").forEach((el) => {
+        if (multi) el.classList.add("hidden");
+        else if (!el.dataset.stockKind) el.classList.remove("hidden");
+      });
       // 隱藏區塊裡的欄位不送出（同名的 shares、tax 有兩個）
       form.querySelectorAll("input, select").forEach((i) => {
-        const box = i.closest("[data-stock-kind], [data-market], [data-settle]");
+        const box = i.closest("[data-stock-kind], [data-market], [data-settle], [data-multi], [data-multi-hide]");
         i.disabled = !!box && box.closest(".hidden") !== null;
       });
       preview();
@@ -318,6 +325,42 @@ function setupStockForms(root) {
         const withheld = Math.round(gross * parseFloat(btn.dataset.withhold) * 100) / 100;
         tax.value = withheld.toFixed(2);
         amt.value = (Math.round((gross - withheld) * 100) / 100).toFixed(2);
+        preview();
+      });
+    });
+
+    // 股利：除息日前一天的持股 × 每股配息
+    form.querySelectorAll("[data-div-calc]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sym = q("input[name=symbol]").value.trim();
+        const ex = q("input[name=ex_date]").value;
+        const per = num(q("input[name=per_share]"));
+        const hint = q("[data-div-hint]");
+        if (!sym || !ex || !per) { hint.textContent = "請先填股票代號、除息日和每股配息。"; return; }
+        const r = await fetch(`/stocks/dividend-shares?symbol=${encodeURIComponent(sym)}&ex_date=${ex}`);
+        const shares = r.ok ? await r.json() : {};
+        const fee = num(q("input[name=div_fee]")) || 0;
+        const calc = (id) => (shares[id] ? Math.round(parseFloat(shares[id]) * per) : 0);
+        const multiBox = q("[data-multi]");
+        if (multiBox && !multiBox.classList.contains("hidden")) {
+          // 各自存進交割戶：每戶都扣匯費；合併匯款只扣一次，扣在存入帳戶那一戶，沒有的話扣在第一個有持股的
+          const to = q("select[name=cash_account_id]")?.value;
+          const feeAcc = to && shares[to] ? to
+            : [...form.querySelectorAll("[data-multi-amount]")].map((i) => i.dataset.multiAmount).find((id) => shares[id]);
+          form.querySelectorAll("[data-multi-amount]").forEach((i) => {
+            const id = i.dataset.multiAmount;
+            const v = calc(id) ? calc(id) - (!to || id === feeAcc ? fee : 0) : 0;
+            i.value = v ? String(v) : "";
+            const label = q(`[data-multi-shares="${id}"]`);
+            if (label) label.textContent = shares[id] ? `${fmt(parseFloat(shares[id]))} 股` : "";
+          });
+        } else {
+          const acc = form.querySelector("input[name=account_id]:checked")?.value;
+          const amt = q('[data-stock-kind="cash_dividend"][data-multi-hide] input[name=amount]');
+          if (amt && acc) amt.value = calc(acc) ? String(calc(acc) - fee) : "";
+        }
+        const n = Object.keys(shares).length;
+        hint.textContent = n ? "已填入理論金額，請照實際入帳改。" : "除息日前一天沒有持股。";
         preview();
       });
     });

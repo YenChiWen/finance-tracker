@@ -364,3 +364,91 @@ def test_day_trade_matches_whole_lots_first(db, user, bank):
               shares="1000", price="127.5", fee="0", tax="0", amount="127500", note="")
     h = _s.build_book(_s.list_trades(db, user.id))[0].get(acc.id, "6257")
     assert h.shares == 300 and h.cost == 300 * 134
+
+
+def test_dividend_to_other_account_moves_cash_and_principal(db, user, broker, bank):
+    from app.services import stock_deposits
+    from app.services import statement
+
+    trade(db, user, broker, "buy", shares="1000", price="100")
+    before = account_svc.balances(db, user.id)
+    div = stocks.create(db, user.id, kind="cash_dividend", date=D1, account_id=broker.id, symbol="2330",
+                        name="台積電", shares="", price="", fee="", tax="", amount="5000", note="",
+                        cash_account_id=bank.id)
+    after = account_svc.balances(db, user.id)
+    assert after[broker.id] == before[broker.id]
+    assert after[bank.id] == before[bank.id] + 5000
+    assert stock_deposits.totals_by_account(db, user.id) == {broker.id: -5000, bank.id: 5000}
+    entries = statement.statement(db, user.id, bank.id, D1.replace(day=1), D1).entries
+    assert any(e.amount == 5000 and "股利" in e.title for e in entries)
+
+    # 改回存進交割戶：自動產生的本金紀錄要消失
+    stocks.update(db, user.id, div.id, kind="cash_dividend", date=D1, account_id=broker.id, symbol="2330",
+                  name="台積電", shares="", price="", fee="", tax="", amount="5000", note="", cash_account_id="")
+    assert account_svc.balances(db, user.id)[broker.id] == before[broker.id] + 5000
+    assert not any(stock_deposits.totals_by_account(db, user.id).values())
+
+    stocks.update(db, user.id, div.id, kind="cash_dividend", date=D1, account_id=broker.id, symbol="2330",
+                  name="台積電", shares="", price="", fee="", tax="", amount="5000", note="", cash_account_id=bank.id)
+    stocks.delete(db, user.id, div.id)
+    assert stock_deposits.list_all(db, user.id, managed=None) == []
+
+
+def test_multi_account_dividend_with_expected_amount(db, user, broker, bank):
+    from app.services import stock_deposits
+
+    other = account_svc.create(db, user.id, "交割戶2", AccountType.BANK, opening_balance=500_000, use_stock=True)
+    trade(db, user, broker, "buy", shares="2000", price="100", date=D1)
+    trade(db, user, other, "buy", shares="1000", price="100", date=D1)
+    trade(db, user, other, "buy", shares="500", price="100", date=D3)  # 除息日當天才買：不算
+    common = dict(kind="cash_dividend", date=D3, symbol="2330", name="", shares="", price="", fee="", tax="",
+                  note="", cash_account_id=bank.id, ex_date=D3, per_share="4.5")
+    made = stocks.create_dividends(db, user.id, items=[(broker.id, "8990"), (other.id, "4500"), (bank.id, "")],
+                                   **common)
+    assert [(t.account_id, t.amount, t.div_expected) for t in made] == [(broker.id, 8990, 8990), (other.id, 4500, 4500)]
+    assert made[0].div_per_share == "4.5" and made[0].ex_date == D3
+    assert (made[0].div_fee, made[1].div_fee) == (10, 0)
+    assert stock_deposits.totals_by_account(db, user.id) == {broker.id: -8990, other.id: -4500, bank.id: 13490}
+
+    with pytest.raises(ServiceError):
+        stocks.create_dividends(db, user.id, items=[(broker.id, "")], **common)
+    with pytest.raises(ServiceError):
+        stocks.create_dividends(db, user.id, items=[(broker.id, "1")], **{**common, "per_share": ""})
+
+
+def test_multi_dividend_form_and_shares_endpoint(logged_in, db, user):  # noqa: F811
+    from app.models import StockTrade
+
+    acc = account_svc.create(db, user.id, "證券戶", AccountType.BANK, opening_balance=100_000, use_stock=True)
+    trade(db, user, acc, "buy", shares="1000", price="10", date=D1)
+    r = logged_in.get(f"/stocks/dividend-shares?symbol=2330&ex_date={D3.isoformat()}")
+    assert r.json() == {str(acc.id): "1000"}
+    r = logged_in.post("/stocks", data={"kind": "cash_dividend", "date": D3.isoformat(), "symbol": "2330",
+                                        "multi_account": [str(acc.id)], "multi_amount": ["2500"],
+                                        "ex_date": D3.isoformat(), "per_share": "2.5"},
+                       headers={"HX-Request": "true"})
+    assert r.status_code in (200, 204)
+    t = db.query(StockTrade).filter_by(kind="cash_dividend").one()
+    assert (t.amount, t.div_expected, t.div_fee) == (2500, 2490, 10)
+
+
+def test_merged_dividend_fee_goes_to_receiving_account(db, user, broker, bank):
+    bank.use_stock = True
+    trade(db, user, broker, "buy", shares="1000", price="10", date=D1)
+    trade(db, user, bank, "buy", shares="1000", price="10", date=D1)
+    made = stocks.create_dividends(db, user.id, items=[(broker.id, "2000"), (bank.id, "1990")],
+                                   kind="cash_dividend", date=D3, symbol="2330", name="", shares="", price="",
+                                   fee="", tax="", note="", cash_account_id=bank.id, ex_date=D3, per_share="2",
+                                   div_fee="10")
+    assert [(t.div_expected, t.div_fee) for t in made] == [(2000, 0), (1990, 10)]
+
+
+def test_separate_dividends_each_pay_fee(db, user, broker, bank):
+    bank.use_stock = True
+    trade(db, user, broker, "buy", shares="1000", price="10", date=D1)
+    trade(db, user, bank, "buy", shares="1000", price="10", date=D1)
+    made = stocks.create_dividends(db, user.id, items=[(broker.id, "1990"), (bank.id, "1990")],
+                                   kind="cash_dividend", date=D3, symbol="2330", name="", shares="", price="",
+                                   fee="", tax="", note="", cash_account_id="", ex_date=D3, per_share="2",
+                                   div_fee="10")
+    assert [(t.div_expected, t.div_fee) for t in made] == [(1990, 10), (1990, 10)]

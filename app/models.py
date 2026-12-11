@@ -372,8 +372,21 @@ class StockTrade(TimestampMixin, Base):
     fx_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
     fx_fee: Mapped[int | None] = mapped_column(Integer, nullable=True)
     fx_tax: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 現金股利存到別的帳戶（不是交割戶）時記在這裡；空的＝存進交割戶
+    cash_account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    # 現金股利（選填）：除息日、每股配息，和由「除息日前一天的持股 × 每股配息」算出的理論金額
+    ex_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    div_per_share: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    div_expected: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    div_fee: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 匯費（理論金額已扣掉）
 
-    account: Mapped[Account] = relationship(lazy="joined")
+    account: Mapped[Account] = relationship(foreign_keys=[account_id], lazy="joined")
+    cash_account: Mapped[Account | None] = relationship(foreign_keys=[cash_account_id], lazy="joined")
+
+    @property
+    def cash_to(self) -> int:
+        """錢實際進出的帳戶。"""
+        return self.cash_account_id or self.account_id
 
     @property
     def is_foreign(self) -> bool:
@@ -722,6 +735,9 @@ class StockDeposit(TimestampMixin, Base):
     date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
     amount: Mapped[int] = mapped_column(Integer)
     note: Mapped[str] = mapped_column(Text, default="")
+    # 股利存到別的帳戶時自動產生的出金／入金：跟著那筆股利一起改、一起刪
+    trade_id: Mapped[int | None] = mapped_column(ForeignKey("stock_trades.id", ondelete="CASCADE"), nullable=True,
+                                                 index=True)
 
     account: Mapped[Account] = relationship(lazy="joined")
 
