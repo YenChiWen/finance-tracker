@@ -69,7 +69,8 @@ Container Manager →「專案」→「新增」：
 
 - 透過 VPN 連回家裡的網路，再用 NAS 的內部位址連線。
 - **不要在路由器設定 port 轉發**，也不要把服務直接公開到網際網路。
-- 改用 HTTPS 連線時，把 `.env` 的 `FINANCE_SECURE_COOKIES` 改成 `true`，然後重新啟動專案。
+- 改用 HTTPS 連線時，把 `.env` 的 `FINANCE_SECURE_COOKIES` 改成 `true`，然後在 Container Manager 停止專案、「清除」後再啟動（只按重新啟動不會讀新的 `.env`）。
+- `docker-compose.yml` 已設定 `FORWARDED_ALLOW_IPS`，經過 HTTPS 反向代理時 `/admin` 的樣式才能正常載入。
 
 ## 8. 每日備份
 
